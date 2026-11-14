@@ -1,0 +1,554 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Vaz;src:url(Vazirmatn-Black.ttf);font-weight:900}
+@font-face{font-family:Vaz;src:url(Vazirmatn-Bold.ttf);font-weight:700}
+@font-face{font-family:Vaz;src:url(Vazirmatn-Regular.ttf);font-weight:400}
+html,body{margin:0;background:#000}
+</style></head>
+<body><canvas id="cv" width="720" height="1280"></canvas>
+<script>
+const W = 720, H = 1280;
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+const sc = off.getContext('2d');
+
+// ---------- helpers ----------
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = k => { k = clamp(k); return k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
+const easeOut = k => 1 - Math.pow(1 - clamp(k), 3);
+const back = k => { k = clamp(k); const c = 1.9; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+const frac = x => x - Math.floor(x);
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const FA = '۰۱۲۳۴۵۶۷۸۹';
+const fa = s => String(s).replace(/\d/g, d => FA[d]);
+const faNum = n => fa(Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '٬'));
+const FONT = (w, s) => `${w} ${s}px Vaz, "Noto Color Emoji"`;
+
+// ---------- static data ----------
+const R = rng(7);
+const buildingsFar = [], buildingsNear = [];
+for (let x = 0; x < 3000;) { const w = 80 + R() * 110; buildingsFar.push({ x, w, h: 260 + R() * 330, s: R() * 1000 | 0 }); x += w + 6; }
+for (let x = 0; x < 3000;) { const w = 110 + R() * 150; buildingsNear.push({ x, w, h: 180 + R() * 300, s: R() * 1000 | 0 }); x += w + 20 + R() * 40; }
+const crowdCols = ['#6c7a89', '#8e6c88', '#4f7c74', '#9a7b5b', '#5b6a9a', '#7a5c5c', '#5f8a6b', '#8a8a6a'];
+
+// brain network
+const BR = rng(42), nodes = [], edges = [];
+while (nodes.length < 74) {
+  const x = (BR() * 2 - 1), y = (BR() * 2 - 1);
+  const inL = Math.pow((x + .42) / .62, 2) + Math.pow(y / .82, 2) < 1;
+  const inR = Math.pow((x - .42) / .62, 2) + Math.pow(y / .82, 2) < 1;
+  if (inL || inR) nodes.push({ x, y, p: BR() });
+}
+nodes.forEach((n, i) => {
+  const d = nodes.map((m, j) => [j, Math.hypot(m.x - n.x, m.y - n.y)]).filter(a => a[0] !== i).sort((a, b) => a[1] - b[1]);
+  for (let k = 0; k < 2; k++) { const j = d[k][0]; if (j > i || k === 1) edges.push({ a: i, b: j, s: BR(), c: BR() < .5 }); }
+});
+// hourglass sand dots
+const HR = rng(9), sand = [];
+for (let i = 0; i < 900; i++) sand.push({ u: HR(), v: HR(), tw: HR() });
+// cities on globe
+const CR = rng(3), cities = [];
+for (let i = 0; i < 32; i++) cities.push({ lat: (CR() * 1.4 - .55), lon: CR() * Math.PI * 2 });
+// grain
+const grains = [];
+for (let g = 0; g < 4; g++) {
+  const c = document.createElement('canvas'); c.width = 360; c.height = 640;
+  const x = c.getContext('2d'), id = x.createImageData(360, 640), r = rng(100 + g);
+  for (let i = 0; i < id.data.length; i += 4) { const v = r() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
+  x.putImageData(id, 0, 0); grains.push(c);
+}
+
+// ---------- drawing primitives ----------
+function rrect(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+function drawCity(c, camX, pal) {
+  const g = c.createLinearGradient(0, 0, 0, 940);
+  g.addColorStop(0, pal.top); g.addColorStop(1, pal.bot);
+  c.fillStyle = g; c.fillRect(0, 0, W, 940);
+  // sun glow
+  const sg = c.createRadialGradient(pal.sunX, 700, 10, pal.sunX, 700, 420);
+  sg.addColorStop(0, pal.sun); sg.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = sg; c.fillRect(0, 0, W, 940);
+  const layer = (arr, par, base, col, win) => {
+    const off = (camX * par) % 3000;
+    for (let rep = -1; rep <= 1; rep++) for (const b of arr) {
+      const x = b.x - off + rep * 3000;
+      if (x > W || x + b.w < 0) continue;
+      c.fillStyle = col; c.fillRect(x, base - b.h, b.w, b.h);
+      if (win) {
+        const r = rng(b.s);
+        for (let wy = base - b.h + 24; wy < base - 30; wy += 34) for (let wx = x + 14; wx < x + b.w - 20; wx += 26)
+          if (r() < win) { c.fillStyle = r() < .5 ? 'rgba(255,214,140,.85)' : 'rgba(255,190,110,.55)'; c.fillRect(wx, wy, 12, 16); }
+      }
+    }
+  };
+  layer(buildingsFar, .25, 940, pal.far, 0);
+  layer(buildingsNear, .55, 940, pal.near, pal.win);
+  // sidewalk
+  const gg = c.createLinearGradient(0, 930, 0, H);
+  gg.addColorStop(0, pal.ground); gg.addColorStop(1, pal.ground2);
+  c.fillStyle = gg; c.fillRect(0, 930, W, H - 930);
+  c.fillStyle = 'rgba(255,255,255,.08)'; c.fillRect(0, 930, W, 6);
+  c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = 3;
+  const o = camX % 140;
+  for (let x = -o - 140; x < W + 200; x += 140) { c.beginPath(); c.moveTo(x, 936); c.lineTo(x - 90, H); c.stroke(); }
+  c.beginPath(); c.moveTo(0, 1110); c.lineTo(W, 1110); c.stroke();
+}
+
+function drawPerson(c, x, y, s, ph, o = {}) {
+  const sw = Math.sin(ph) * (o.amp ?? .55);
+  c.save(); c.globalAlpha *= (o.alpha ?? 1);
+  c.translate(x, y); c.scale(s, s);
+  c.lineCap = 'round';
+  // shadow
+  c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.ellipse(0, 2, 38, 8, 0, 0, Math.PI * 2); c.fill();
+  const hip = -78, bob = Math.abs(Math.cos(ph)) * 4 * (o.amp ?? .55) / .55;
+  c.translate(0, -bob);
+  const leg = (a, col) => {
+    c.strokeStyle = col; c.lineWidth = 15;
+    const kx = Math.sin(a) * 40, ky = hip + Math.cos(a) * 40;
+    const fx = kx + Math.sin(a * .6) * 32, fy = ky + 40;
+    c.beginPath(); c.moveTo(0, hip); c.lineTo(kx, ky); c.lineTo(fx, Math.min(fy, 0)); c.stroke();
+    c.strokeStyle = o.shoe || '#222'; c.lineWidth = 13; c.beginPath(); c.moveTo(fx - 2, Math.min(fy, 0)); c.lineTo(fx + 14, Math.min(fy, 0)); c.stroke();
+  };
+  leg(-sw, o.pants2 || '#1c1d2e');
+  const arm = (a, col) => { c.strokeStyle = col; c.lineWidth = 13; c.beginPath(); c.moveTo(0, -132); c.lineTo(Math.sin(a) * 26, -100); c.lineTo(Math.sin(a) * 40, -72); c.stroke(); };
+  arm(sw, o.body2 || '#555');
+  leg(sw, o.pants || '#2b2d42');
+  // torso
+  c.fillStyle = o.body || '#777'; rrect(c, -24, -148, 48, 76, 18); c.fill();
+  arm(-sw, o.body || '#777');
+  // head
+  c.fillStyle = o.skin || '#e9b98f'; c.beginPath(); c.arc(4, -172, 22, 0, Math.PI * 2); c.fill();
+  c.fillStyle = o.hair || '#222'; c.beginPath(); c.arc(2, -178, 22, Math.PI * 1.05, Math.PI * 2.05); c.fill();
+  if (o.face) {
+    c.fillStyle = '#111'; c.beginPath(); c.arc(14, -172, 2.6, 0, 7); c.fill(); c.beginPath(); c.arc(4, -172, 2.6, 0, 7); c.fill();
+    c.strokeStyle = '#111'; c.lineWidth = 2.6;
+    if (o.face === 'angry') { c.beginPath(); c.moveTo(0, -182); c.lineTo(8, -178); c.moveTo(19, -182); c.lineTo(11, -178); c.stroke(); c.beginPath(); c.moveTo(4, -160); c.lineTo(14, -161); c.stroke(); }
+    if (o.face === 'smile') { c.beginPath(); c.arc(9, -165, 6, .2, Math.PI - .2); c.stroke(); }
+  }
+  c.restore();
+}
+const HERO = { body: '#e8b100', body2: '#c39200', pants: '#2b2d42', pants2: '#1c1d2e', hair: '#111', shoe: '#f4f4f4' };
+const crowdStyle = i => ({ body: crowdCols[i % 8], body2: crowdCols[(i + 3) % 8], pants: '#3a3a44', pants2: '#2a2a33', hair: ['#3b2a1a', '#111', '#6b4a2a', '#999'][i % 4] });
+
+function vignette(c, a = .55, col = '0,0,0') {
+  const g = c.createRadialGradient(W / 2, H / 2, 300, W / 2, H / 2, 820);
+  g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},${a})`);
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+}
+
+// ---------- captions (RTL, word pop) ----------
+function caption(c, text, lt, t0, t1, y = 1150, size = 46) {
+  if (lt < t0 - .01 || lt > t1) return;
+  const words = text.split(' ');
+  c.save(); c.font = FONT(900, size); c.direction = 'rtl'; c.textBaseline = 'middle';
+  const sp = size * .28, maxW = 640;
+  const lines = [[]]; let lw = 0;
+  words.forEach(w => { const hl = w.includes('*'); const t = w.replace(/\*/g, ''); const ww = c.measureText(t).width;
+    if (lw + ww > maxW && lines[lines.length - 1].length) { lines.push([]); lw = 0; }
+    lines[lines.length - 1].push({ t, ww, hl }); lw += ww + sp; });
+  const fadeOut = clamp((t1 - lt) / .18);
+  const lh = size * 1.45, y0 = y - (lines.length - 1) * lh / 2;
+  // band
+  c.globalAlpha = .55 * fadeOut; c.fillStyle = '#000';
+  rrect(c, 24, y0 - lh / 2 - 14, W - 48, lines.length * lh + 28, 26); c.fill();
+  let idx = 0;
+  // highlight markers can span words: toggle state
+  let on = false;
+  lines.forEach((ln, li) => {
+    const tw = ln.reduce((a, b) => a + b.ww, 0) + sp * (ln.length - 1);
+    let x = W / 2 + tw / 2;
+    ln.forEach(w => {
+      const k = clamp((lt - t0 - idx * .09) / .22);
+      if (k > 0) {
+        const s = back(k);
+        c.save(); c.globalAlpha = fadeOut * clamp(k * 2);
+        const cx = x - w.ww / 2, cy = y0 + li * lh;
+        c.translate(cx, cy); c.scale(s, s); c.translate(-cx, -cy);
+        c.textAlign = 'right';
+        c.lineWidth = 9; c.strokeStyle = 'rgba(0,0,0,.9)'; c.lineJoin = 'round'; c.strokeText(w.t, x, cy);
+        c.fillStyle = w.hl ? '#ffd23f' : '#fff';
+        if (w.hl) { c.shadowColor = 'rgba(255,200,40,.8)'; c.shadowBlur = 18; }
+        c.fillText(w.t, x, cy); c.restore();
+      }
+      x -= w.ww + sp; idx++;
+    });
+  });
+  c.restore();
+}
+function bigText(c, text, x, y, size, col, k, w = 900, stroke = true) {
+  if (k <= 0) return;
+  c.save(); c.font = FONT(w, size); c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const s = back(k); c.translate(x, y); c.scale(s, s); c.globalAlpha = clamp(k * 2);
+  if (stroke) { c.lineWidth = size * .16; c.strokeStyle = 'rgba(0,0,0,.85)'; c.lineJoin = 'round'; c.strokeText(text, 0, 0); }
+  c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 20; c.fillText(text, 0, 0); c.restore();
+}
+function badge(c, text, x, y, k) {
+  if (k <= 0) return;
+  c.save(); c.globalAlpha = clamp(k * 1.5); c.font = '700 22px Vaz'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const w = c.measureText(text).width + 40;
+  c.fillStyle = 'rgba(255,255,255,.12)'; c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 2;
+  rrect(c, x - w / 2, y - 22, w, 44, 22); c.fill(); c.stroke();
+  c.fillStyle = '#e8f1ff'; c.fillText(text, x, y + 1); c.restore();
+}
+
+// ---------- brain renderer ----------
+function drawBrain(c, cx, cy, rx, ry, lt, o = {}) {
+  const P = n => [cx + n.x * rx, cy + n.y * ry];
+  const red = o.red || 0, dim = o.dim || 0;
+  c.save();
+  // lobes glow
+  c.shadowBlur = 30 * (1 - dim); c.shadowColor = red ? '#ff3030' : '#4cc9ff';
+  c.strokeStyle = red ? `rgba(255,70,70,${.7})` : `rgba(120,210,255,${.55 - dim * .35})`; c.lineWidth = 4;
+  for (const sx of [-.42, .42]) { c.beginPath(); c.ellipse(cx + sx * rx, cy, .66 * rx, .88 * ry, 0, 0, Math.PI * 2); c.stroke(); }
+  c.lineWidth = 1.6; c.shadowBlur = 0;
+  for (const e of edges) {
+    const [ax, ay] = P(nodes[e.a]), [bx, by] = P(nodes[e.b]);
+    c.strokeStyle = `rgba(${red ? '255,90,90' : '120,180,255'},${.22 - dim * .12})`;
+    c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+    if (dim > .5 && e.s > .35) continue;
+    const p = frac(lt * (o.speed || .9) * (1 - dim * .6) + e.s);
+    const px = lerp(ax, bx, p), py = lerp(ay, by, p);
+    const col = red ? '#ff4040' : (e.c ? '#4cc9ff' : '#ffc94a');
+    c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 16;
+    c.beginPath(); c.arc(px, py, 3.4 * (o.ps || 1), 0, 7); c.fill(); c.shadowBlur = 0;
+  }
+  for (const n of nodes) {
+    const [x, y] = P(n), pul = .6 + .4 * Math.sin(lt * 5 + n.p * 9);
+    c.fillStyle = red ? `rgba(255,120,120,${pul})` : `rgba(200,235,255,${pul * (1 - dim * .6)})`;
+    c.beginPath(); c.arc(x, y, 3.2 * (o.ps || 1), 0, 7); c.fill();
+  }
+  c.restore();
+}
+
+// ---------- scenes ----------
+const NIGHT = { top: '#14183a', bot: '#e9824a', sun: 'rgba(255,170,90,.55)', sunX: 520, far: '#2a2747', near: '#1b1a30', win: .35, ground: '#3a3348', ground2: '#1e1a28' };
+const TENSE = { top: '#1d0f24', bot: '#b2402f', sun: 'rgba(255,80,60,.45)', sunX: 200, far: '#2b1a2c', near: '#1a1020', win: .25, ground: '#3a2a33', ground2: '#1c141a' };
+const WARM = { top: '#3b2d63', bot: '#ffb46b', sun: 'rgba(255,215,150,.75)', sunX: 360, far: '#5b4370', near: '#3a2a4a', win: .3, ground: '#5a4658', ground2: '#2d2230' };
+
+function crowdScene(c, lt, camSpeed, slow, pal, heroPh) {
+  const camX = lt * camSpeed;
+  drawCity(c, camX, pal);
+  const ppl = [];
+  for (let i = 0; i < 10; i++) {
+    const front = i % 3 === 0;
+    const x = 520 + i * 250 + lt * slow - camX;
+    if (x < -120 || x > W + 120) continue;
+    ppl.push({ x, y: front ? 1080 : 975, s: front ? 1.2 : .92, i });
+  }
+  ppl.push({ hero: true, x: 300, y: 1025, s: 1.12 });
+  ppl.sort((a, b) => a.y - b.y);
+  for (const p of ppl) {
+    if (p.hero) {
+      // speed lines
+      const r = rng(Math.floor(lt * 20));
+      c.strokeStyle = 'rgba(255,230,160,.55)'; c.lineWidth = 3;
+      for (let k = 0; k < 7; k++) { const yy = p.y - 30 - r() * 180, len = 60 + r() * 120; c.beginPath(); c.moveTo(p.x - 50 - r() * 30, yy); c.lineTo(p.x - 50 - len, yy); c.stroke(); }
+      drawPerson(c, p.x, p.y, p.s, heroPh, HERO);
+    } else {
+      const ph = lt * 1.1 + p.i;
+      for (let g = 2; g >= 1; g--) drawPerson(c, p.x + g * 22, p.y, p.s, ph - g * .15, { ...crowdStyle(p.i), alpha: .12 * (3 - g) });
+      drawPerson(c, p.x, p.y, p.s, ph, crowdStyle(p.i));
+    }
+  }
+}
+
+function s1(c, lt) {
+  c.save(); const z = 1 + lt * .012; c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-W / 2, -H / 2);
+  crowdScene(c, lt, 260, 30, NIGHT, lt * 9.5);
+  c.restore();
+  vignette(c, .6);
+  // hook
+  if (lt < 3.3) {
+    const k = clamp((lt - .15) / .35), out = clamp((3.3 - lt) / .25);
+    c.save(); c.globalAlpha = out;
+    c.fillStyle = 'rgba(0,0,0,.55)'; rrect(c, 40, 150, W - 80, 200, 30); c.fill();
+    bigText(c, 'اگه تند راه می‌ری،', W / 2, 205, 50, '#ffffff', k);
+    bigText(c, 'این ویدیو دربارهٔ توئه 👀', W / 2, 290, 54, '#ffd23f', clamp((lt - .55) / .35));
+    c.restore();
+  }
+  caption(c, 'تو هم *همیشه* از همه تندتر راه می‌ری؟', lt, 3.3, 5.7);
+  caption(c, 'پشت آدمای آروم که گیر می‌کنی… *داری منفجر می‌شی؟*', lt, 5.8, 8);
+}
+
+function s2(c, lt) {
+  const ft = Math.min(lt, 5), frozen = lt >= 5;
+  const z = lerp(1, 2.5, ease((ft - 1.4) / 2.2));
+  const fx = 250, fy = 1025 - 1.15 * 172;
+  c.save();
+  if (frozen) c.filter = 'grayscale(1) contrast(1.25) brightness(.9)';
+  c.translate(W / 2, H / 2 - 120 * (z - 1) / 1.5); c.scale(z, z); c.translate(-lerp(W / 2, fx, (z - 1) / 1.5), -lerp(H / 2, fy, (z - 1) / 1.5));
+  drawCity(c, 1200, TENSE);
+  drawPerson(c, 600, 1000, 1, ft * 1.3 + 2, { ...crowdStyle(5), amp: .25 });
+  drawPerson(c, 410 + ft * 7, 1030, 1.15, ft * 1.0, { ...crowdStyle(1), amp: .3 });
+  drawPerson(c, 480 + ft * 7, 1030, 1.12, ft * 1.0 + 1, { ...crowdStyle(3), amp: .3 });
+  drawPerson(c, fx, 1025, 1.15, Math.sin(ft * 7) * .3, { ...HERO, amp: .25, face: 'angry' });
+  // steam
+  if (ft > 1.8) {
+    for (let i = 0; i < 14; i++) {
+      const p = frac(ft * .7 + i / 14), sx = fx + 4 + Math.sin(i * 3 + p * 6) * 18 * p + (i % 2 ? 14 : -10);
+      c.fillStyle = `rgba(255,255,255,${(1 - p) * .55 * clamp((ft - 1.8) * 2)})`;
+      c.beginPath(); c.arc(sx, fy - 30 - p * 90, 5 + p * 12, 0, 7); c.fill();
+    }
+  }
+  c.restore();
+  if (frozen) c.filter = 'grayscale(1) contrast(1.25)';
+  // pressure gauge
+  const gv = ease((ft - 1.2) / 3.4) + (ft > 4 ? Math.sin(lt * 40) * .02 : 0);
+  if (lt > 1) {
+    c.save(); c.globalAlpha = clamp((lt - 1) * 3); c.translate(570, 250);
+    c.fillStyle = 'rgba(10,10,20,.75)'; c.beginPath(); c.arc(0, 0, 100, 0, 7); c.fill();
+    const seg = [['#3ddc84', -Math.PI, -Math.PI * .66], ['#ffc94a', -Math.PI * .66, -Math.PI * .33], ['#ff3b3b', -Math.PI * .33, 0]];
+    c.lineWidth = 18; for (const [col, a, b] of seg) { c.strokeStyle = col; c.beginPath(); c.arc(0, 15, 72, a, b); c.stroke(); }
+    const ang = -Math.PI + gv * Math.PI;
+    c.strokeStyle = '#fff'; c.lineWidth = 6; c.lineCap = 'round'; c.beginPath(); c.moveTo(0, 15); c.lineTo(Math.cos(ang) * 64, 15 + Math.sin(ang) * 64); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(0, 15, 9, 0, 7); c.fill();
+    c.font = '900 22px Vaz'; c.textAlign = 'center'; c.fillText('سطح کلافگی', 0, 62); c.restore();
+  }
+  c.filter = 'none';
+  if (frozen) {
+    const hb = Math.max(0, Math.sin((lt - 5) * Math.PI * 2.4)) ** 6;
+    vignette(c, .55 + hb * .35, '200,0,0');
+    // freeze tag
+    c.save(); c.globalAlpha = clamp((lt - 5) * 4);
+    c.font = '900 30px Vaz'; c.fillStyle = '#fff'; c.textAlign = 'center';
+    c.fillText('⏸  مکث', W / 2, 120); c.restore();
+  } else vignette(c, .6);
+  caption(c, 'شاید فکر کنی فقط *بی‌حوصله‌ای*…', lt, .3, 4.8);
+  if (frozen) { const hb = Math.max(0, Math.sin((lt - 5) * Math.PI * 2.4)) ** 6; c.save(); const s = 1 + hb * .05; c.translate(W / 2, 1150); c.scale(s, s); c.translate(-W / 2, -1150); caption(c, 'ولی *علم* یه چیز جالب‌تر می‌گه.', lt, 5.15, 8); c.restore(); }
+}
+
+function s3(c, lt) {
+  c.fillStyle = '#04070f'; c.fillRect(0, 0, W, H);
+  // grid floor glow
+  const g = c.createRadialGradient(W / 2, 480, 50, W / 2, 480, 700); g.addColorStop(0, 'rgba(40,90,180,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const red = lt > 6.5 ? 1 : 0;
+  const shake = red ? Math.max(0, 1 - (lt - 6.5) * 1.5) * 14 : 0;
+  c.save(); c.translate(Math.sin(lt * 90) * shake, Math.cos(lt * 77) * shake);
+  const appear = easeOut(lt / 1.2);
+  const bz = lerp(3.5, 1, appear);
+  c.globalAlpha = clamp(lt * 2);
+  drawBrain(c, W / 2, 470, 250 * bz, 190 * bz, lt, { red, speed: red ? 2 : .9 });
+  c.globalAlpha = 1;
+  // projection beam + footprints
+  if (lt > 2.8) {
+    const k = clamp((lt - 2.8) / .5);
+    const bg = c.createLinearGradient(0, 640, 0, 1060); bg.addColorStop(0, `rgba(${red ? '255,60,60' : '76,201,255'},${.35 * k})`); bg.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = bg; c.beginPath(); c.moveTo(W / 2 - 30, 640); c.lineTo(W / 2 + 30, 640); c.lineTo(W / 2 + 200, 1060); c.lineTo(W / 2 - 200, 1060); c.fill();
+    for (let i = 0; i < 8; i++) {
+      const kk = clamp((lt - 3 - i * .32) / .2); if (kk <= 0) continue;
+      const yy = 1050 - i * 36, s = 1 - i * .08, xx = W / 2 + (i % 2 ? 26 : -26) * s;
+      const blocked = red && yy < 900;
+      c.save(); c.globalAlpha = kk * (blocked ? .25 : 1); c.fillStyle = red ? '#ff5a5a' : '#7fe0ff'; c.shadowColor = c.fillStyle; c.shadowBlur = 14;
+      c.beginPath(); c.ellipse(xx, yy, 11 * s, 18 * s, 0, 0, 7); c.fill(); c.restore();
+    }
+  }
+  if (red) {
+    const k = back((lt - 6.5) / .3);
+    c.save(); c.translate(W / 2, 880); c.scale(k, k);
+    c.fillStyle = 'rgba(255,40,40,.2)'; c.strokeStyle = '#ff3b3b'; c.lineWidth = 6; c.shadowColor = '#ff3b3b'; c.shadowBlur = 30;
+    rrect(c, -190, -40, 380, 80, 14); c.fill(); c.stroke();
+    c.lineWidth = 10; c.beginPath(); c.moveTo(-26, -26); c.lineTo(26, 26); c.moveTo(26, -26); c.lineTo(-26, 26); c.stroke();
+    c.restore();
+    if (lt < 6.8) { c.fillStyle = `rgba(255,40,40,${(6.8 - lt) * 1.8})`; c.fillRect(-20, -20, W + 40, H + 40); }
+  }
+  c.restore();
+  vignette(c, .7);
+  caption(c, 'مغزت مسیر رو *چند قدم جلوتر* برنامه‌ریزی می‌کنه', lt, 1.2, 3.7);
+  caption(c, 'ولی وقتی یکی راهتو می‌بنده…', lt, 3.85, 6.4);
+  caption(c, 'مغز یه *«هدفِ مسدود»* حس می‌کنه', lt, 6.55, 8.35);
+  caption(c, 'روان‌شناسا اسمش رو گذاشتن: *خشمِ پیاده‌رو* 😤', lt, 8.45, 10);
+}
+
+function s4(c, lt) {
+  c.fillStyle = '#06101c'; c.fillRect(0, 0, W, H);
+  // header counter
+  const cnt = ease((lt - .3) / 2.2) * 904;
+  bigText(c, '≈ ' + faNum(cnt) + ' نفر', W / 2, 120, 64, '#ffffff', clamp((lt - .1) / .3));
+  bigText(c, 'از ۳ سالگی تا ۴۵ سالگی دنبال شدن', W / 2, 192, 28, '#9fc6ff', clamp((lt - .5) / .3), 700, false);
+  badge(c, 'Duke University · JAMA Network Open · 2019', W / 2, 250, clamp((lt - .8) / .3));
+  // top panel (fast)
+  const pk = easeOut((lt - .2) / .5);
+  c.save(); c.translate((1 - pk) * W, 0);
+  c.fillStyle = '#0d2a40'; rrect(c, 30, 300, W - 60, 310, 26); c.fill();
+  c.strokeStyle = 'rgba(76,201,255,.6)'; c.lineWidth = 2; c.stroke();
+  c.save(); c.beginPath(); c.roundRect(30, 300, W - 60, 310, 26); c.clip();
+  drawPerson(c, 190, 580, .95, lt * 9.5, HERO);
+  c.strokeStyle = 'rgba(255,230,160,.5)'; c.lineWidth = 3; for (let k = 0; k < 5; k++) { const yy = 430 + k * 28; c.beginPath(); c.moveTo(130, yy); c.lineTo(60, yy); c.stroke(); }
+  drawBrain(c, 500, 440, 120, 92, lt, { ps: .8 });
+  c.restore();
+  bigText(c, '⚡ تندروها', 520, 570, 30, '#ffd23f', clamp((lt - .6) / .3), 900);
+  c.restore();
+  // bottom panel (slow)
+  const pk2 = easeOut((lt - .5) / .5);
+  c.save(); c.translate(-(1 - pk2) * W, 0);
+  c.fillStyle = '#1d1d22'; rrect(c, 30, 700, W - 60, 310, 26); c.fill();
+  c.strokeStyle = 'rgba(160,160,170,.4)'; c.lineWidth = 2; c.stroke();
+  c.save(); c.beginPath(); c.roundRect(30, 700, W - 60, 310, 26); c.clip();
+  c.filter = 'grayscale(.8) brightness(.8)';
+  drawPerson(c, 190, 980, .95, lt * 2.2, { ...crowdStyle(4), amp: .3 });
+  drawBrain(c, 500, 840, 108, 82, lt, { dim: 1, ps: .8 });
+  c.filter = 'none'; c.restore();
+  bigText(c, '🐢 آرام‌روها', 520, 970, 30, '#c9c9d1', clamp((lt - .9) / .3), 900);
+  c.restore();
+  // timeline
+  const tk = ease((lt - 1) / 2.4);
+  c.save(); c.globalAlpha = clamp((lt - .9) * 3);
+  c.fillStyle = 'rgba(255,255,255,.15)'; rrect(c, 80, 645, W - 160, 12, 6); c.fill();
+  const tg = c.createLinearGradient(W - 80, 0, 80, 0); tg.addColorStop(0, '#4cc9ff'); tg.addColorStop(1, '#ffd23f');
+  c.fillStyle = tg; rrect(c, W - 80 - (W - 160) * tk, 645, (W - 160) * tk, 12, 6); c.fill();
+  c.font = '900 26px Vaz'; c.fillStyle = '#fff'; c.textAlign = 'center';
+  c.fillText('سن: ' + fa(Math.round(lerp(3, 45, tk))), W - 80 - (W - 160) * tk, 690);
+  c.restore();
+  // note
+  c.save(); c.globalAlpha = clamp((lt - 6.2) * 3) * .9; c.font = '700 22px Vaz'; c.fillStyle = '#9aa4b2'; c.textAlign = 'center'; c.direction = 'rtl';
+  c.fillText('* ارتباط آماری است، نه رابطهٔ علت و معلولی', W / 2, 1050); c.restore();
+  vignette(c, .45);
+  caption(c, 'اونایی که *آهسته‌تر* راه می‌رفتن…', lt, 3, 6.1);
+  caption(c, 'به‌طور میانگین، مغز و بدنشون *زودتر پیر شده بود*', lt, 6.2, 9);
+}
+
+function s5(c, lt) {
+  const bg = c.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#120a24'); bg.addColorStop(1, '#05030c');
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  const cnt = ease((lt - .2) / 2.2) * 34485;
+  bigText(c, faNum(cnt) + '+', W / 2, 140, 76, '#ffd23f', clamp((lt - .05) / .3));
+  bigText(c, 'سالمند بررسی شدن', W / 2, 220, 30, '#e7dcff', clamp((lt - .4) / .3), 700, false);
+  badge(c, 'Studenski et al. · JAMA · 2011', W / 2, 280, clamp((lt - .7) / .3));
+  // hourglass
+  const cx = W / 2, top = 360, mid = 650, bot = 940, hw = 190;
+  const rot = lt < .8 ? (1 - easeOut(lt / .8)) * Math.PI : 0;
+  c.save(); c.translate(cx, mid); c.rotate(rot); c.translate(-cx, -mid);
+  c.strokeStyle = 'rgba(220,200,255,.8)'; c.lineWidth = 6; c.shadowColor = '#b48cff'; c.shadowBlur = 24;
+  c.beginPath(); c.moveTo(cx - hw, top); c.lineTo(cx + hw, top); c.lineTo(cx + 14, mid); c.lineTo(cx + hw, bot); c.lineTo(cx - hw, bot); c.lineTo(cx - 14, mid); c.closePath(); c.stroke();
+  c.shadowBlur = 0;
+  c.fillStyle = '#d8c7ff'; rrect(c, cx - hw - 20, top - 22, 2 * hw + 40, 20, 8); c.fill(); rrect(c, cx - hw - 20, bot + 2, 2 * hw + 40, 20, 8); c.fill();
+  const lvl = clamp((lt - .8) / 7);
+  for (const d of sand) {
+    // top chamber: v in [0,1] from neck(0) upward; visible if v < 1-lvl
+    if (d.tw < .5) {
+      const v = d.v; if (v > (1 - lvl) * .85) continue;
+      const yy = mid - 20 - v * (mid - top - 30), half = 14 + (hw - 20) * (v * (mid - top - 30) + 20) / (mid - top);
+      const xx = cx + (d.u * 2 - 1) * half * .9;
+      c.fillStyle = `rgba(255,${200 + d.u * 40 | 0},120,.9)`; c.fillRect(xx, yy, 3, 3);
+    } else {
+      const v = d.v; if (v > lvl * .85) continue;
+      const yy = bot - 8 - v * (bot - mid - 40), half = hw - 12 - (hw - 30) * v;
+      const xx = cx + (d.u * 2 - 1) * half * .9;
+      c.fillStyle = `rgba(255,${200 + d.u * 40 | 0},120,.9)`; c.fillRect(xx, yy, 3, 3);
+    }
+  }
+  if (lt > .8) for (let i = 0; i < 18; i++) { const p = frac(lt * 1.6 + i / 18); c.fillStyle = '#ffe2a0'; c.fillRect(cx - 1.5 + Math.sin(i) * 1.5, mid + p * (bot - mid - 20), 3, 3); }
+  c.restore();
+  vignette(c, .55);
+  caption(c, 'سرعت راه رفتن یکی از *بهترین نشونه‌ها*ست…', lt, 2.6, 5.2);
+  caption(c, 'برای پیش‌بینی *طول عمر* ⏳', lt, 5.3, 8);
+}
+
+function s6(c, lt) {
+  c.fillStyle = '#020611'; c.fillRect(0, 0, W, H);
+  const SR = rng(77); for (let i = 0; i < 140; i++) { c.fillStyle = `rgba(255,255,255,${.3 + .5 * frac(SR() + lt * .3)})`; c.fillRect(SR() * W, SR() * H, 2, 2); }
+  const cx = W / 2, cy = 650, r = 250, rot = lt * .35, tilt = .35;
+  const proj = (lat, lon) => { const x = Math.cos(lat) * Math.sin(lon + rot), y0 = Math.sin(lat), z0 = Math.cos(lat) * Math.cos(lon + rot);
+    const y = y0 * Math.cos(tilt) - z0 * Math.sin(tilt), z = y0 * Math.sin(tilt) + z0 * Math.cos(tilt); return [cx + x * r, cy - y * r, z]; };
+  const gg = c.createRadialGradient(cx - 80, cy - 90, 30, cx, cy, r); gg.addColorStop(0, '#1d4c8a'); gg.addColorStop(1, '#071a35');
+  c.fillStyle = gg; c.beginPath(); c.arc(cx, cy, r, 0, 7); c.fill();
+  c.strokeStyle = 'rgba(100,180,255,.35)'; c.lineWidth = 1.5;
+  for (let lo = 0; lo < 12; lo++) { c.beginPath(); let pen = false; for (let la = -90; la <= 90; la += 6) { const [x, y, z] = proj(la * Math.PI / 180, lo * Math.PI / 6); if (z > 0) { pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true; } else pen = false; } c.stroke(); }
+  for (let la = -60; la <= 60; la += 30) { c.beginPath(); let pen = false; for (let lo = 0; lo <= 360; lo += 6) { const [x, y, z] = proj(la * Math.PI / 180, lo * Math.PI / 180); if (z > 0) { pen ? c.lineTo(x, y) : c.moveTo(x, y); pen = true; } else pen = false; } c.stroke(); }
+  c.strokeStyle = 'rgba(120,200,255,.6)'; c.lineWidth = 3; c.shadowColor = '#4cc9ff'; c.shadowBlur = 30; c.beginPath(); c.arc(cx, cy, r, 0, 7); c.stroke(); c.shadowBlur = 0;
+  let lit = 0;
+  cities.forEach((ct, i) => {
+    const on = lt > .5 + i * .085; if (on) lit++;
+    const [x, y, z] = proj(ct.lat, ct.lon); if (z <= 0) return;
+    if (!on) { c.fillStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.arc(x, y, 3, 0, 7); c.fill(); return; }
+    const p = frac(lt * .8 + i * .13);
+    c.strokeStyle = `rgba(255,210,63,${(1 - p) * .8})`; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 4 + p * 22, 0, 7); c.stroke();
+    c.fillStyle = '#ffd23f'; c.shadowColor = '#ffd23f'; c.shadowBlur = 14; c.beginPath(); c.arc(x, y, 5, 0, 7); c.fill(); c.shadowBlur = 0;
+  });
+  bigText(c, fa(lit) + ' شهر', W / 2, 345, 34, '#bfe3ff', clamp((lt - .4) / .3), 900);
+  bigText(c, '۱۰٪', W / 2, 170, 110, '#ffd23f', clamp((lt - 3.8) / .3));
+  bigText(c, 'تندتر', W / 2, 255, 34, '#ffffff', clamp((lt - 4) / .3), 900);
+  badge(c, 'Wiseman · Pace of Life · 2006', W / 2, 960, clamp((lt - 1) / .3));
+  vignette(c, .55);
+  caption(c, 'و دنیا هم داره *تندتر* می‌شه…', lt, .5, 3.6);
+  caption(c, 'در ۳۲ شهر دنیا، مردم ظرف حدود ده سال *۱۰٪ تندتر* راه می‌رفتن', lt, 3.75, 7);
+}
+
+function s7(c, lt) {
+  const walk = clamp((lt - 2.2) / 3.6);
+  drawCity(c, 1500 + lt * 40, WARM);
+  // slow couple
+  drawPerson(c, 420 + lt * 18, 1030, 1.12, lt * 3.2, crowdStyle(1));
+  drawPerson(c, 490 + lt * 18, 1030, 1.1, lt * 3.2 + 1, crowdStyle(3));
+  // hero
+  const hx = lerp(250, 640, ease(walk)), hy = 1030 + Math.sin(ease(walk) * Math.PI) * 60;
+  if (lt < 2.2) {
+    const b = clamp((lt - .3) / 1.8);
+    c.save(); c.strokeStyle = `rgba(140,230,255,${(1 - b) * .9})`; c.lineWidth = 5; c.shadowColor = '#8ce6ff'; c.shadowBlur = 20;
+    c.beginPath(); c.arc(250, 1030 - 120, 30 + b * 140, 0, 7); c.stroke(); c.restore();
+  }
+  drawPerson(c, hx, hy, 1.15 + (hy - 1030) * .002, lt < 2.2 ? 0 : lt * 7, { ...HERO, amp: lt < 2.2 ? .05 : .5, face: 'smile' });
+  // light leak
+  const lg = c.createRadialGradient(100, 200, 20, 100, 200, 600); lg.addColorStop(0, `rgba(255,200,120,${.35 + .1 * Math.sin(lt * 2)})`); lg.addColorStop(1, 'rgba(255,150,80,0)');
+  c.fillStyle = lg; c.fillRect(0, 0, W, H);
+  vignette(c, .45);
+  caption(c, 'پس تند راه رفتنت نشونهٔ *بی‌ادبی* نیست؛', lt, .2, 2.8);
+  caption(c, 'بیشتر نشونهٔ یه *مغز و بدن سرحاله* 💪', lt, 2.9, 4.6);
+  caption(c, 'فقط یه نفس عمیق بکش… و *با لبخند* رد شو 🙂', lt, 4.7, 6);
+}
+
+function s8(c, lt) {
+  // ends on the opening frame so the video loops
+  crowdScene(c, 0, 260, 30, NIGHT, 0);
+  vignette(c, .6);
+  const ov = lt < 3.4 ? .62 : .62 * (1 - clamp((lt - 3.4) / .6));
+  c.fillStyle = `rgba(0,0,0,${ov})`; c.fillRect(0, 0, W, H);
+  const out = lt < 3.4 ? 1 : 1 - clamp((lt - 3.4) / .4);
+  c.save(); c.globalAlpha = out;
+  bigText(c, 'تو کدومی؟', W / 2, 330, 72, '#fff', clamp(lt / .3));
+  const pill = (txt, x, col, k) => { if (k <= 0) return; c.save(); const s = back(k); c.translate(x, 470); c.scale(s, s);
+    c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 26; rrect(c, -140, -48, 280, 96, 48); c.fill(); c.shadowBlur = 0;
+    c.font = FONT(900, 40); c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.direction = 'rtl'; c.fillText(txt, 0, 3); c.restore(); };
+  pill('🚀 تندرو', 530, '#ffd23f', clamp((lt - .3) / .3));
+  pill('🐢 آرام‌رو', 190, '#5ee6a0', clamp((lt - .55) / .3));
+  bigText(c, 'توی کامنت بنویس 👇', W / 2, 600, 36, '#e8f1ff', clamp((lt - .9) / .3), 700);
+  const pu = 1 + .06 * Math.sin(lt * 8);
+  c.save(); c.translate(W / 2, 800); c.scale(pu, pu); c.translate(-W / 2, -800);
+  bigText(c, 'فالو کن 🔔', W / 2, 800, 58, '#ffd23f', clamp((lt - 1.6) / .3)); c.restore();
+  c.restore();
+  caption(c, 'بفرست برای دوستی که *همیشه جلو می‌زنه* 😅', lt, 1.1, 3.5);
+}
+
+const SCENES = [[0, 8, s1], [8, 16, s2], [16, 26, s3], [26, 35, s4], [35, 43, s5], [43, 50, s6], [50, 56, s7], [56, 60, s8]];
+const CUTS = [8, 16, 26, 35, 43, 50, 56];
+
+window.render = function (t) {
+  const sc_ = SCENES.find(s => t >= s[0] && t < s[1]) || SCENES[SCENES.length - 1];
+  sc.save(); sc.clearRect(0, 0, W, H); sc_[2](sc, t - sc_[0], sc_[1] - sc_[0]); sc.restore();
+  // transitions: zoom punch, rgb ghost, flash
+  let k = 0, pre = 0;
+  for (const b of CUTS) { const d = t - b; if (d >= 0 && d < .4) k = Math.max(k, 1 - d / .4); if (d < 0 && d > -.2) pre = Math.max(pre, 1 + d / .2); }
+  const z = 1 + .14 * easeOut(k) + .05 * pre;
+  ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  ctx.drawImage(off, 0, 0);
+  if (k > 0) {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = .35 * k; ctx.filter = 'sepia(1) saturate(6) hue-rotate(-50deg)'; ctx.drawImage(off, -18 * k, 0);
+    ctx.filter = 'sepia(1) saturate(6) hue-rotate(160deg)'; ctx.drawImage(off, 18 * k, 0);
+    ctx.filter = 'none'; ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.restore();
+  if (k > .55) { ctx.fillStyle = `rgba(255,255,255,${(k - .55) * 1.4})`; ctx.fillRect(0, 0, W, H); }
+  // film grain
+  ctx.save(); ctx.globalAlpha = .07; ctx.globalCompositeOperation = 'overlay';
+  ctx.drawImage(grains[Math.floor(t * 24) % 4], 0, 0, W, H); ctx.restore();
+};
+window.ready = document.fonts.load('900 40px Vaz').then(() => document.fonts.load('700 20px Vaz')).then(() => document.fonts.load('400 20px Vaz')).then(() => { render(0); return true; });
+</script></body></html>
