@@ -1,0 +1,323 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="c" width="1080" height="1350"></canvas>
+<script>
+const W = 1080, H = 1350, FPS = 30, DURATION = 18;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+
+// ---------- seeded random ----------
+function rng(seed){ let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(1234);
+const lerp = (a,b,t)=>a+(b-a)*t, clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const ease = t => t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+const seg = (t,a,b)=>clamp((t-a)/(b-a));
+function mk(w,h){ const c=document.createElement('canvas'); c.width=w; c.height=h; return [c,c.getContext('2d')]; }
+
+// ---------- nebula (pre-rendered) ----------
+const [neb, nx] = mk(W*1.4|0, H*1.4|0);
+(() => {
+  const g = nx.createLinearGradient(0,0,neb.width,neb.height);
+  g.addColorStop(0,'#05030f'); g.addColorStop(.5,'#0a0a1e'); g.addColorStop(1,'#140d05');
+  nx.fillStyle=g; nx.fillRect(0,0,neb.width,neb.height);
+  nx.globalCompositeOperation='lighter';
+  const pal = [[40,230,150],[30,130,255],[150,70,230],[255,170,40],[20,210,220],[60,255,170]];
+  const blob=(x,y,r,c,a)=>{ const gg=nx.createRadialGradient(x,y,0,x,y,r); gg.addColorStop(0,`rgba(${c},${a})`); gg.addColorStop(1,`rgba(${c},0)`); nx.fillStyle=gg; nx.beginPath(); nx.arc(x,y,r,0,7); nx.fill(); };
+  // filament stream from top-left toward center, like the reference
+  for(let i=0;i<260;i++){
+    const t=R(), x = lerp(-50, neb.width*.65, t) + (R()-.5)*320, y = lerp(neb.height*.15, neb.height*.85, t*.8+R()*.2) + Math.sin(t*9)*120;
+    const c = pal[(R()*pal.length)|0].join(',');
+    blob(x,y, 40+R()*220, c, .05+R()*.08);
+  }
+  for(let i=0;i<80;i++){ blob(R()*neb.width,R()*neb.height, 150+R()*380, '200,150,40', .03+R()*.03); }
+  nx.globalCompositeOperation='source-over';
+  // fine dust stars baked in
+  for(let i=0;i<2500;i++){ nx.fillStyle=`rgba(255,${230+R()*25|0},${200+R()*55|0},${R()*.6})`; nx.fillRect(R()*neb.width,R()*neb.height,R()<.9?1:2,1); }
+})();
+
+// ---------- stars ----------
+const stars = Array.from({length:420},()=>({x:R()*W*1.3-W*.15,y:R()*H*1.3-H*.15,z:.2+R()*.8,s:R()*1.8+.4,p:R()*7,f:.5+R()*3}));
+const bigStars = Array.from({length:18},()=>({x:R()*W,y:R()*H,s:4+R()*10,p:R()*7}));
+
+// ---------- sun texture ----------
+const SUNR = 44;
+const [sunTex, sx] = mk(512,512);
+(() => {
+  sx.fillStyle='#ff6a10'; sx.fillRect(0,0,512,512);
+  for(let i=0;i<1400;i++){
+    const x=R()*512,y=R()*512,r=4+R()*28, hot=R();
+    const c = hot>.6?'255,220,90':hot>.25?'255,140,30':'190,40,5';
+    const g=sx.createRadialGradient(x,y,0,x,y,r); g.addColorStop(0,`rgba(${c},${.35+R()*.4})`); g.addColorStop(1,`rgba(${c},0)`);
+    sx.fillStyle=g; sx.beginPath(); sx.arc(x,y,r,0,7); sx.fill();
+  }
+})();
+
+// ---------- planets ----------
+const planets = [
+  {n:'عطارد', r:9,  a:100, sp:2.6,  ph:.4,  cols:['#a39a90','#6e655c','#c9bfb4'], orbit:'#6fb7ff'},
+  {n:'زهره',  r:14, a:135, sp:1.9,  ph:2.2, cols:['#e9c88a','#c79a55','#f5deb0'], orbit:'#ffe066'},
+  {n:'زمین',  r:15, a:175, sp:1.45, ph:4.0, earth:true, orbit:'#ff6b6b'},
+  {n:'مریخ',  r:11, a:212, sp:1.15, ph:5.3, cols:['#c4622d','#8e3b17','#e08a55'], orbit:'#5aa9ff'},
+  {n:'مشتری', r:38, a:305, sp:.62,  ph:1.0, cols:['#d8b48a','#a8734a','#efe0c8','#b98c66','#f3e6d0'], bands:true, orbit:'rgba(255,255,255,.55)'},
+  {n:'زحل',   r:31, a:375, sp:.45,  ph:3.4, cols:['#e2cfa3','#bfa577','#f1e4c4','#cdb486'], bands:true, rings:true, orbit:'rgba(255,255,255,.5)'},
+  {n:'اورانوس',r:21,a:440, sp:.32,  ph:5.9, cols:['#9fdfe6','#7cc6d2','#bdeef2'], bands:true, orbit:'rgba(255,255,255,.45)'},
+  {n:'نپتون', r:20, a:500, sp:.25,  ph:.9,  cols:['#4f7fe0','#3558b8','#7aa2f0'], bands:true, orbit:'rgba(255,255,255,.4)'},
+];
+// pre-render planet surface textures (flat, later shaded)
+planets.forEach((p,i)=>{
+  const S=256, [c,x]=mk(S,S); p.tex=c;
+  const r2=rng(77+i);
+  if(p.earth){
+    x.fillStyle='#1d5fbf'; x.fillRect(0,0,S,S);
+    for(let k=0;k<70;k++){ const cx=r2()*S, cy=S*.15+r2()*S*.7, rr=8+r2()*34; x.fillStyle=r2()<.7?'#3f8a3a':'#9c8a4e'; x.beginPath(); x.ellipse(cx,cy,rr,rr*(.5+r2()*.6),r2()*3,0,7); x.fill(); }
+    x.fillStyle='#f2f6ff'; x.fillRect(0,0,S,S*.07); x.fillRect(0,S*.93,S,S*.07);
+    for(let k=0;k<90;k++){ x.fillStyle=`rgba(255,255,255,${.25+r2()*.4})`; x.beginPath(); x.ellipse(r2()*S,r2()*S,10+r2()*40,3+r2()*6,(r2()-.5)*.4,0,7); x.fill(); }
+  } else if(p.bands){
+    const g=x.createLinearGradient(0,0,0,S); const nb=9+(r2()*6|0);
+    for(let b=0;b<=nb;b++) g.addColorStop(b/nb, p.cols[(r2()*p.cols.length)|0]);
+    x.fillStyle=g; x.fillRect(0,0,S,S);
+    x.globalAlpha=.12; for(let k=0;k<40;k++){ x.fillStyle=p.cols[(r2()*p.cols.length)|0]; x.beginPath(); x.ellipse(r2()*S,r2()*S,20+r2()*60,2+r2()*4,0,0,7); x.fill(); } x.globalAlpha=1;
+    if(p.n==='مشتری'){ x.fillStyle='#c0603a'; x.beginPath(); x.ellipse(S*.62,S*.62,26,14,0,0,7); x.fill(); }
+  } else {
+    x.fillStyle=p.cols[0]; x.fillRect(0,0,S,S);
+    for(let k=0;k<160;k++){ x.fillStyle=p.cols[1+(r2()*2|0)]; x.globalAlpha=.2+r2()*.4; x.beginPath(); x.arc(r2()*S,r2()*S,2+r2()*16,0,7); x.fill(); }
+    x.globalAlpha=1;
+  }
+});
+
+// ---------- asteroids ----------
+function rock(seed){ const r=rng(seed), n=7+(r()*5|0); return Array.from({length:n},(_,i)=>{ const a=i/n*Math.PI*2; const d=.6+r()*.45; return [Math.cos(a)*d,Math.sin(a)*d]; }); }
+const belt = Array.from({length:260},(_,i)=>({a:228+R()*48, th:R()*Math.PI*2, s:1.2+R()*3.2, sp:.85+R()*.2, y:(R()-.5)*10, shape:rock(i), rot:R()*7, rs:(R()-.5)*2, c:120+R()*60|0}));
+const kuiper = Array.from({length:150},(_,i)=>({a:545+R()*130, th:R()*Math.PI*2, s:2+R()*9, sp:.18+R()*.05, y:(R()-.5)*40, shape:rock(900+i), rot:R()*7, rs:(R()-.5)*1.5, c:70+R()*70|0}));
+
+// comets / meteors
+const comets = [{t0:5.2,dur:2.6,x0:1200,y0:120,x1:-200,y1:620},{t0:11.0,dur:2.2,x0:-150,y0:300,x1:1250,y1:-50},{t0:14.5,dur:2,x0:1150,y0:900,x1:200,y1:1450}];
+
+// ---------- camera ----------
+function camera(t){
+  const intro = ease(seg(t,0,4.5));
+  const push = ease(seg(t,9,12.5));
+  const pull = ease(seg(t,13.5,17));
+  const scale = lerp(.32,.92,intro) * lerp(1,1.35,push) * lerp(1,.78,pull);
+  const elev = lerp(8,30,intro) + lerp(0,22,push) - lerp(0,10,pull);   // degrees
+  const yaw = t*.06 + lerp(0,.6,ease(seg(t,4,14)));
+  const cy = H*.52 + lerp(120,0,intro) - lerp(0,40,pull);
+  return {scale, sy:Math.sin(elev*Math.PI/180), yaw, cx:W/2, cy, roll: lerp(-.18,-.05,intro)};
+}
+function proj(cam, a, th, yOff=0){
+  const ang = th + cam.yaw;
+  const x = Math.cos(ang)*a, z = Math.sin(ang)*a;
+  const depth = z/600; // -1 back .. +1 front
+  const k = cam.scale*(1+depth*.18);
+  const px = x*k, py = z*k*cam.sy - yOff*cam.scale;
+  const cr=Math.cos(cam.roll), sr=Math.sin(cam.roll);
+  return {x: cam.cx + px*cr - py*sr, y: cam.cy + px*sr + py*cr, k, z};
+}
+
+// ---------- drawing helpers ----------
+function drawOrbit(cam, a, color, alpha, neon){
+  ctx.save();
+  ctx.translate(cam.cx,cam.cy); ctx.rotate(cam.roll);
+  const rx = a*cam.scale, ry = a*cam.scale*cam.sy;
+  ctx.globalAlpha = alpha;
+  if(neon){
+    ctx.globalCompositeOperation='lighter';
+    [[14,.08],[7,.18],[3,.5],[1.4,1]].forEach(([w,o])=>{ ctx.strokeStyle=color; ctx.globalAlpha=alpha*o; ctx.lineWidth=w; ctx.beginPath(); ctx.ellipse(0,0,rx,ry,0,0,7); ctx.stroke(); });
+  } else {
+    ctx.strokeStyle=color; ctx.lineWidth=1.3; ctx.beginPath(); ctx.ellipse(0,0,rx,ry,0,0,7); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSun(cam, t){
+  const c = proj(cam,0,0), r = SUNR*cam.scale*1.25;
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  // big glow
+  for(const [m,a] of [[9,.10],[5,.16],[2.6,.35],[1.6,.5]]){
+    const g=ctx.createRadialGradient(c.x,c.y,r*.5,c.x,c.y,r*m);
+    g.addColorStop(0,`rgba(255,150,40,${a})`); g.addColorStop(.4,`rgba(255,90,20,${a*.4})`); g.addColorStop(1,'rgba(255,60,0,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(c.x,c.y,r*m,0,7); ctx.fill();
+  }
+  // corona rays
+  ctx.translate(c.x,c.y);
+  for(let i=0;i<36;i++){
+    const a=i/36*Math.PI*2 + t*.05, len=r*(1.5+ .6*Math.sin(t*1.7+i*2.3));
+    const g=ctx.createLinearGradient(0,0,Math.cos(a)*len,Math.sin(a)*len);
+    g.addColorStop(0,'rgba(255,190,80,.35)'); g.addColorStop(1,'rgba(255,120,30,0)');
+    ctx.strokeStyle=g; ctx.lineWidth=r*.12; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(Math.cos(a)*len,Math.sin(a)*len); ctx.stroke();
+  }
+  ctx.restore();
+  // surface
+  ctx.save(); ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.clip();
+  ctx.translate(c.x,c.y); ctx.rotate(t*.12);
+  ctx.drawImage(sunTex,-r*1.5,-r*1.5,r*3,r*3);
+  ctx.rotate(-t*.25); ctx.globalAlpha=.55; ctx.globalCompositeOperation='lighter';
+  ctx.drawImage(sunTex,-r*1.3,-r*1.3,r*2.6,r*2.6);
+  ctx.restore();
+  ctx.save();
+  const lg=ctx.createRadialGradient(c.x,c.y,r*.2,c.x,c.y,r);
+  lg.addColorStop(0,'rgba(255,240,180,.45)'); lg.addColorStop(.75,'rgba(255,120,20,0)'); lg.addColorStop(1,'rgba(120,20,0,.55)');
+  ctx.fillStyle=lg; ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.fill();
+  ctx.restore();
+  return c;
+}
+
+function drawPlanet(cam, p, t, sun){
+  const th = p.ph + t*p.sp*.55;
+  const c = proj(cam,p.a,th);
+  const r = p.r*c.k*1.2;
+  const lx = sun.x-c.x, ly = sun.y-c.y, ld = Math.hypot(lx,ly)||1, ux=lx/ld, uy=ly/ld;
+  // rings back half
+  const ringRx = r*2.25, ringRy = r*2.25*Math.max(.18,cam.sy)*.9, ringTilt = -.35+cam.roll;
+  const ring = (front)=>{
+    ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(ringTilt);
+    for(let i=0;i<14;i++){
+      const f=1.25+i*.075; ctx.strokeStyle=`rgba(${215-i*4},${190-i*5},${150-i*5},${i===6?.12:.55-i*.015})`;
+      ctx.lineWidth=r*.08; ctx.beginPath(); ctx.ellipse(0,0,r*f,r*f*ringRy/ringRx,0, front?0:Math.PI, front?Math.PI:Math.PI*2); ctx.stroke();
+    }
+    ctx.restore();
+  };
+  if(p.rings) ring(false);
+  // atmosphere glow
+  if(p.earth || p.n==='اورانوس' || p.n==='نپتون'){
+    const g=ctx.createRadialGradient(c.x,c.y,r*.9,c.x,c.y,r*1.6); g.addColorStop(0,p.earth?'rgba(90,170,255,.45)':'rgba(120,200,255,.3)'); g.addColorStop(1,'rgba(90,170,255,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(c.x,c.y,r*1.6,0,7); ctx.fill();
+  }
+  // body with rotating texture
+  ctx.save(); ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.clip();
+  const off = ((t*(p.earth?40:22)) % 256)/256;
+  const tw = r*2*2; // texture spans 2x width -> horizontal scroll
+  ctx.translate(c.x-r, c.y-r); ctx.rotate(p.bands? -.15 : 0);
+  ctx.drawImage(p.tex, -off*tw, -r*.1, tw, r*2.2);
+  ctx.drawImage(p.tex, tw-off*tw, -r*.1, tw, r*2.2);
+  ctx.restore();
+  // spherical shading facing sun
+  ctx.save();
+  ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.clip();
+  const term=ctx.createLinearGradient(c.x+ux*r,c.y+uy*r,c.x-ux*r,c.y-uy*r);
+  term.addColorStop(0,'rgba(0,0,8,0)'); term.addColorStop(.45,'rgba(0,0,8,.05)'); term.addColorStop(.7,'rgba(0,0,8,.7)'); term.addColorStop(1,'rgba(0,0,8,.95)');
+  ctx.fillStyle=term; ctx.fillRect(c.x-r,c.y-r,r*2,r*2);
+  const hx=c.x+ux*r*.4, hy=c.y+uy*r*.4;
+  const sh=ctx.createRadialGradient(hx,hy,0,c.x,c.y,r*1.05);
+  sh.addColorStop(0,'rgba(255,245,220,.3)'); sh.addColorStop(.5,'rgba(0,0,0,0)'); sh.addColorStop(.9,'rgba(0,0,10,.15)'); sh.addColorStop(1,'rgba(0,0,10,.6)');
+  ctx.fillStyle=sh; ctx.fillRect(c.x-r,c.y-r,r*2,r*2);
+  // rim light
+  ctx.globalCompositeOperation='lighter'; ctx.strokeStyle='rgba(255,200,140,.35)'; ctx.lineWidth=Math.max(1,r*.06);
+  const ang=Math.atan2(uy,ux); ctx.beginPath(); ctx.arc(c.x,c.y,r*.97,ang-1.1,ang+1.1); ctx.stroke();
+  ctx.restore();
+  if(p.rings) ring(true);
+  return {c,r};
+}
+
+function drawRock(cam,o,t){
+  const th=o.th + t*o.sp*.35;
+  const c=proj(cam,o.a,th,o.y);
+  const s=o.s*c.k*1.7;
+  if(c.x<-30||c.x>W+30||c.y<-30||c.y>H+30) return;
+  ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(o.rot+t*o.rs);
+  ctx.beginPath(); o.shape.forEach(([x,y],i)=> i?ctx.lineTo(x*s,y*s):ctx.moveTo(x*s,y*s)); ctx.closePath();
+  const g=ctx.createLinearGradient(-s,-s,s,s); g.addColorStop(0,`rgb(${o.c+60},${o.c+50},${o.c+40})`); g.addColorStop(1,`rgb(${o.c*.25|0},${o.c*.22|0},${o.c*.2|0})`);
+  ctx.fillStyle=g; ctx.fill();
+  ctx.restore();
+}
+
+function label(text, x, y, alpha, size=26){
+  if(alpha<=0) return;
+  ctx.save(); ctx.globalAlpha=alpha; ctx.font=`bold ${size}px "DejaVu Sans"`; ctx.textAlign='center'; ctx.direction='rtl';
+  ctx.shadowColor='rgba(120,200,255,.9)'; ctx.shadowBlur=14; ctx.fillStyle='#fff'; ctx.fillText(text,x,y);
+  ctx.restore();
+}
+
+// ---------- frame ----------
+window.renderFrame = function(frame){
+  const t = frame/FPS;
+  const cam = camera(t);
+  ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1;
+  // background w/ parallax drift
+  ctx.drawImage(neb, -W*.2 - Math.sin(t*.08)*40 - t*4, -H*.2 - t*3, neb.width, neb.height);
+  // stars
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  for(const s of stars){
+    const x=s.x - t*8*s.z - (cam.yaw*60*s.z)%W, y=s.y - t*5*s.z;
+    const xx=((x%(W*1.3))+W*1.3)%(W*1.3)-W*.15, yy=((y%(H*1.3))+H*1.3)%(H*1.3)-H*.15;
+    const tw=.45+.55*Math.sin(t*s.f+s.p); ctx.fillStyle=`rgba(255,250,235,${tw*s.z})`;
+    ctx.beginPath(); ctx.arc(xx,yy,s.s*s.z,0,7); ctx.fill();
+  }
+  for(const b of bigStars){
+    const tw=.5+.5*Math.sin(t*1.3+b.p), s=b.s*tw;
+    const g=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,s*2.5); g.addColorStop(0,'rgba(255,255,255,.9)'); g.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(b.x,b.y,s*2.5,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.7)'; ctx.fillRect(b.x-s*3,b.y-.6,s*6,1.2); ctx.fillRect(b.x-.6,b.y-s*3,1.2,s*6);
+  }
+  ctx.restore();
+
+  // orbits draw-on
+  const orbitIn = ease(seg(t,1,4));
+  planets.forEach((p,i)=> drawOrbit(cam,p.a,p.orbit, orbitIn*clamp(orbitIn*8-i*.6), i<4));
+
+  // collect drawables with depth for sorting
+  const items=[];
+  for(const o of kuiper) items.push({z:Math.sin(o.th+t*o.sp*.35+cam.yaw)*o.a, f:()=>drawRock(cam,o,t)});
+  for(const o of belt)   items.push({z:Math.sin(o.th+t*o.sp*.35+cam.yaw)*o.a, f:()=>drawRock(cam,o,t)});
+  const placed={};
+  let sunPos;
+  planets.forEach(p=>{ const th=p.ph+t*p.sp*.55; items.push({z:Math.sin(th+cam.yaw)*p.a, f:()=>{ placed[p.n]=drawPlanet(cam,p,t,sunPos); }}); });
+  items.push({z:0, sun:true, f:()=>{}});
+  items.sort((a,b)=>a.z-b.z);
+  sunPos = proj(cam,0,0);
+  let sunDrawn=false;
+  for(const it of items){ if(!sunDrawn && it.z>=0){ drawSun(cam,t); sunDrawn=true; } it.f(); }
+  if(!sunDrawn) drawSun(cam,t);
+
+  // comets
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  for(const cm of comets){
+    const u=(t-cm.t0)/cm.dur; if(u<0||u>1) continue;
+    const x=lerp(cm.x0,cm.x1,u), y=lerp(cm.y0,cm.y1,u), dx=cm.x1-cm.x0, dy=cm.y1-cm.y0, d=Math.hypot(dx,dy);
+    const tx=x-dx/d*260, ty=y-dy/d*260, a=Math.sin(u*Math.PI);
+    const g=ctx.createLinearGradient(x,y,tx,ty); g.addColorStop(0,`rgba(200,240,255,${a})`); g.addColorStop(1,'rgba(120,180,255,0)');
+    ctx.strokeStyle=g; ctx.lineWidth=4; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(tx,ty); ctx.stroke();
+    const hg=ctx.createRadialGradient(x,y,0,x,y,18); hg.addColorStop(0,`rgba(255,255,255,${a})`); hg.addColorStop(1,'rgba(150,200,255,0)');
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(x,y,18,0,7); ctx.fill();
+  }
+  ctx.restore();
+
+  // labels
+  planets.forEach((p,i)=>{
+    const pl=placed[p.n]; if(!pl) return;
+    const a = ease(seg(t,4.5+i*.45,5.2+i*.45)) * (1-ease(seg(t,12.5,13.5)));
+    label(p.n, pl.c.x, pl.c.y + pl.r + 30, a, 24);
+  });
+
+  // lens flare from sun
+  const sp=proj(cam,0,0);
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  const fx=W/2-sp.x, fy=H/2-sp.y;
+  [[.4,30,'120,200,255',.12],[.8,14,'255,200,120',.18],[1.3,50,'180,120,255',.07],[1.8,22,'120,255,200',.12]].forEach(([m,r,c,a])=>{
+    const x=sp.x+fx*m*2, y=sp.y+fy*m*2; const g=ctx.createRadialGradient(x,y,0,x,y,r); g.addColorStop(0,`rgba(${c},${a})`); g.addColorStop(1,`rgba(${c},0)`);
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fill();
+  });
+  ctx.restore();
+
+  // title
+  const ti = ease(seg(t,1.2,3)) * (1-ease(seg(t,5,6.2)));
+  const te = ease(seg(t,14.2,15.8));
+  for(const [a,yy] of [[ti,170],[te,H*.18]]){
+    if(a<=0) continue;
+    ctx.save(); ctx.globalAlpha=a; ctx.textAlign='center'; ctx.direction='rtl';
+    ctx.font='bold 84px "DejaVu Sans"'; ctx.shadowColor='rgba(255,170,60,.95)'; ctx.shadowBlur=40;
+    const g=ctx.createLinearGradient(W/2-260,0,W/2+260,0); g.addColorStop(0,'#ffd27a'); g.addColorStop(.5,'#ffffff'); g.addColorStop(1,'#7fd6ff');
+    ctx.fillStyle=g; ctx.fillText('منظومه شمسی', W/2, yy + (1-a)*30);
+    ctx.shadowBlur=12; ctx.shadowColor='rgba(120,200,255,.9)'; ctx.font='26px "DejaVu Sans"'; ctx.fillStyle='rgba(255,255,255,.85)'; ctx.direction='ltr';
+    ctx.fillText('S O L A R   S Y S T E M', W/2, yy+56 + (1-a)*30);
+    ctx.restore();
+  }
+
+  // vignette + fade
+  const v=ctx.createRadialGradient(W/2,H/2,H*.3,W/2,H/2,H*.75); v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,.6)');
+  ctx.fillStyle=v; ctx.fillRect(0,0,W,H);
+  const fade = Math.max(1-seg(t,0,1.2), seg(t,DURATION-1,DURATION));
+  if(fade>0){ ctx.fillStyle=`rgba(0,0,0,${fade})`; ctx.fillRect(0,0,W,H); }
+};
+window.FRAMES = FPS*DURATION;
+renderFrame(0);
+</script></body></html>
