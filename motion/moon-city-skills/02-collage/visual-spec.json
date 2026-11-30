@@ -1,0 +1,17 @@
+{
+  "script_meaning": "Moon City was built piece by piece",
+  "visual_metaphor": "an empty purple paper field where a halftone Moon surface, glass domes, a rocket, a walkway and Earth assemble into a small lunar city",
+  "style_signature": "flat bold color field, mixed black-and-white halftone cut-outs and colored cardstock accents, crisp cut edges, cream keylines, soft paper shadows, editorial paper collage",
+  "aspect_ratio": "9:16",
+  "color_field": { "background_hex": "#4B2E83", "accent_colors": ["#2BB3A3", "#F07B3F", "#3D5BD9", "#FFF6E6"], "paper_grain": "fine uncoated-paper fiber" },
+  "elements": [
+    { "what": "Moon surface arc, halftone with craters", "role": "base structure", "motion": "slides up from below, snaps", "placement": "bottom 40%" },
+    { "what": "big halftone glass dome + small teal cardstock dome", "role": "the city", "motion": "drop from above / slide from left, snap", "placement": "on the horizon, centre-left" },
+    { "what": "halftone rocket with orange cardstock nose and fins", "role": "travel", "motion": "slides in from right, tilts upright", "placement": "right third" },
+    { "what": "orange cardstock walkway", "role": "connection", "motion": "slides between the domes", "placement": "between domes" },
+    { "what": "Earth (ultramarine cardstock + halftone continents) and five cream paper stars", "role": "result: home in the sky", "motion": "paper flip in, stars pin one by one", "placement": "upper left sky" }
+  ],
+  "composition": { "layout": "horizon at 62% height, sky above with Earth upper left", "negative_space": "upper right sky kept clean", "final_frame": "complete small city under Earth, held 1.6 s" },
+  "motion_plan": "structure first, subject or cards second, action and result last; stop-motion on twos (12 fps holds)",
+  "avoid": "typography, readable letters, numerals, logos, watermark, UI, subtitles, glossy 3D, photoreal environment"
+}

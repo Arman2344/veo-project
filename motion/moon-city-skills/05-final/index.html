@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fa" data-composition-variables='[{"id":"hook","type":"string","label":"Hook line","default":"۵ اسکیل، یک فیلم"},{"id":"title","type":"string","label":"End title","default":"شهر ماه"},{"id":"subtitle","type":"string","label":"End subtitle","default":"یک فیلم، پنج اسکیل"}]'>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #1D2052; }
+      #root { position: relative; width: 100%; height: 100%; }
+      #bg { position: absolute; inset: 0; background: #1D2052; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="44.7" data-width="1080" data-height="1920">
+      <div id="bg"></div>
+      <!-- scenes: back to back, each next one wiping in over the last 0.5 s of the one before -->
+      <div id="opener" data-composition-id="opener" data-composition-src="compositions/opener.html" data-start="0" data-duration="11.2" data-track-index="0" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index: 1"></div>
+      <div id="collage" data-composition-id="collage" data-composition-src="compositions/collage.html" data-start="10.7" data-duration="7" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index: 2"></div>
+      <div id="clawd" data-composition-id="clawd" data-composition-src="compositions/clawd.html" data-start="17.2" data-duration="10" data-track-index="0" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index: 3"></div>
+      <div id="onetake" data-composition-id="onetake" data-composition-src="compositions/onetake.html" data-start="27.2" data-duration="9" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index: 4"></div>
+      <audio id="score" class="clip" data-start="0" data-duration="44.7" data-track-index="2" data-volume="1" src="assets/audio/score.wav"></audio>
+      <div id="endcard" data-composition-id="endcard" data-composition-src="compositions/endcard.html" data-start="35.7" data-duration="9" data-track-index="0" data-track-kind="graphics" data-width="1080" data-height="1920" style="z-index: 5"></div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

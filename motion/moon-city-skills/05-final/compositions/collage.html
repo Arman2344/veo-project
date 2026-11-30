@@ -1,0 +1,24 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #collage-wrap { position: absolute; inset: 0; background: #000; }
+    #collage-video { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: cover; }
+    #collage-fx { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 246, 230, 0.55), transparent); mix-blend-mode: screen; }
+
+  </style>
+  <div id="root" data-composition-id="collage" data-width="1080" data-height="1920">
+    <div id="collage-wrap">
+      <video id="collage-video" class="clip" data-start="0" data-duration="7.0" data-track-index="0" muted playsinline src="assets/video/02-collage.mp4"></video>
+    </div>
+    <div id="collage-fx" data-layout-ignore></div>
+
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo('#collage-wrap', { clipPath: 'inset(0% 0% 0% 100%)', x: 60, scale: 1.04 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, scale: 1, duration: 0.5, ease: 'power3.inOut' }, 0);
+    tl.fromTo('#collage-fx', { xPercent: 110 }, { xPercent: -110, duration: 0.42, ease: 'power2.inOut' }, 0.06);
+    tl.to('#collage-wrap', { x: -70, scale: 0.96, duration: 0.5, ease: 'power3.inOut' }, 6.5);
+    
+    window.__timelines['collage'] = tl;
+  </script>
+</template>

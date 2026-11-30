@@ -1,0 +1,20 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #onetake-wrap { position: absolute; inset: 0; background: #000; }
+    #onetake-video { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: cover; }
+
+  </style>
+  <div id="root" data-composition-id="onetake" data-width="1080" data-height="1920">
+    <div id="onetake-wrap">
+      <video id="onetake-video" class="clip" data-start="0" data-duration="9.0" data-track-index="0" muted playsinline src="assets/video/04-onetake.mp4"></video>
+    </div>
+
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.to('#onetake-wrap', { x: -70, scale: 0.96, duration: 0.5, ease: 'power3.inOut' }, 8.5);
+    
+    window.__timelines['onetake'] = tl;
+  </script>
+</template>

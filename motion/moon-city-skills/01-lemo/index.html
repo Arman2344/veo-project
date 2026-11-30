@@ -1,0 +1,342 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Moon City — opener</title>
+<style>
+@font-face{font-family:Vaz;src:url(fonts/vazirmatn-arabic-700-normal.woff2) format('woff2');font-weight:700}
+@font-face{font-family:Vaz;src:url(fonts/vazirmatn-arabic-900-normal.woff2) format('woff2');font-weight:900}
+@font-face{font-family:Jost;src:url(fonts/jost-latin-500-normal.woff2) format('woff2');font-weight:500}
+@font-face{font-family:Jost;src:url(fonts/jost-latin-700-normal.woff2) format('woff2');font-weight:700}
+html,body{margin:0;background:#1D2052;overflow:hidden}
+svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+// Scale Zoom Explainer, 1080x1920. Every frame is rebuilt from t (pure function of time, fixed seeds).
+const W = 1080, H = 1920, S0 = [540, 900];
+const C = { night:'#1D2052', n2:'#252A63', n3:'#30367C', mist:'#9298D4', blue:'#4D7CFE', blueD:'#3A5FD9',
+  mint:'#3FD8AE', mintD:'#22B38C', coral:'#FF6B5E', coralD:'#E14B45', sun:'#FFC84A', sunD:'#F2A12F', cream:'#FFF4E2', creamD:'#F0DCC0' };
+const NS = 'http://www.w3.org/2000/svg';
+const svgRoot = document.getElementById('s');
+let defs, uid = 0, TXT = [];
+const r1 = v => Math.round(v * 10) / 10;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eio = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const eo = x => 1 - Math.pow(1 - x, 3);
+const ei = x => x * x * x;
+const backE = (x, s = 1.7) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+// damped spring 0→1 starting at t0 (one overshoot)
+const spr = (t, t0, w = 14, z = 7) => { if (t <= t0) return 0; const d = t - t0; return 1 - Math.exp(-z * d) * Math.cos(w * d); };
+function el(tag, a = {}, p) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; }
+const g = (p, a = {}) => el('g', a, p);
+function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function clipOf(tag, a) { const id = 'c' + (uid++); const cp = el('clipPath', { id }, defs); el(tag, a, cp); return `url(#${id})`; }
+function blobPath(pts) { const n = pts.length; let d = `M${r1(pts[0][0])},${r1(pts[0][1])}`;
+  for (let i = 0; i < n; i++) { const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+    d += `C${r1(p1[0] + (p2[0] - p0[0]) / 6)},${r1(p1[1] + (p2[1] - p0[1]) / 6)} ${r1(p2[0] - (p3[0] - p1[0]) / 6)},${r1(p2[1] - (p3[1] - p1[1]) / 6)} ${r1(p2[0])},${r1(p2[1])}`; }
+  return d + 'Z'; }
+// one shade step: shade colour everywhere, base on a copy shifted toward the light (upper left), clipped to the shape
+function shaded(p, tag, a, base, shade, dx, dy) { const G = g(p); el(tag, { ...a, fill: shade }, G);
+  el(tag, { ...a, fill: base }, g(g(G, { 'clip-path': clipOf(tag, a) }), { transform: `translate(${r1(-dx)},${r1(-dy)})` })); return G; }
+function halo(p, x, y, ra, rb) { el('circle', { cx: r1(x), cy: r1(y), r: r1(rb), fill: C.n2 }, p); el('circle', { cx: r1(x), cy: r1(y), r: r1(ra), fill: C.n3 }, p); }
+function sparkle(p, x, y, r, fill) { const k = r * 0.2; el('path', { d: `M${x},${y - r}Q${x + k},${y - k} ${x + r},${y}Q${x + k},${y + k} ${x},${y + r}Q${x - k},${y + k} ${x - r},${y}Q${x - k},${y - k} ${x},${y - r}Z`, fill }, p); }
+// RTL wipe: the clip grows from the anchor (right edge) to the left
+function wipeText(p, x, y, str, a, k, h, id) {
+  if (k <= 0.001) return;
+  const w = 900;
+  const G = g(p, { 'clip-path': clipOf('rect', { x: r1(x - w * k), y: r1(y - h), width: r1(w * k + 8), height: r1(h * 1.6) }) });
+  const t = el('text', { x, y, 'text-anchor': 'end', direction: 'ltr', ...a }, G); t.textContent = str;
+  if (k >= 0.999) TXT.push({ id, text: str, x0: x - 400, y0: y - h, x1: x, y1: y + h * 0.4 });
+}
+
+// ---------- world (km) ----------
+const EARTH = { x: 0, y: 0, R: 6371 };
+const MOON = { x: 147000, y: -355200, R: 1737 };           // 384,400 km from Earth
+const CRATER = [MOON.x + 300, MOON.y + 360];               // where the city sits
+const L10 = Math.log(10);
+// camera: log zoom keys, then centres from screen-target constraints
+function cam(t) {
+  // 0–1.6 push: Earth from a dot (R 3 px) to R 380 px, centred
+  if (t < 1.7) {
+    const lz = lerp(Math.log10(6 / 6371), Math.log10(380 / 6371), eio(seg(t, 0.25, 1.5))) + 0.012 * seg(t, 1.5, 1.7);
+    return { C: [0, 0], z: Math.pow(10, lz) };
+  }
+  // 1.9–3.6 pull back to the true-scale pair; Earth slides from centre to (291,1500)
+  const zPair = 1300 / 384400, midC = [MOON.x / 2, MOON.y / 2];
+  if (t < 4.3) {
+    const u = eio(seg(t, 1.7, 3.3));
+    const lz = lerp(Math.log10(380 / 6371) + 0.012, Math.log10(zPair), u) + 0.013 * seg(t, 3.3, 4.3);
+    const z = Math.pow(10, lz);
+    const sEarth = [lerp(540, 540 + (0 - midC[0]) * zPair, u), lerp(900, 900 + (0 - midC[1]) * zPair, u)];
+    return { C: [EARTH.x - (sEarth[0] - S0[0]) / z, EARTH.y - (sEarth[1] - S0[1]) / z], z };
+  }
+  // 4.0–6.6 dive to the Moon: Moon R 430 px at (540, 900)
+  const z0 = Math.pow(10, Math.log10(zPair) + 0.013), mS0 = [540 + (MOON.x - midC[0]) * zPair, 900 + (MOON.y - midC[1]) * zPair];
+  const zM = 430 / MOON.R;
+  if (t < 7.9) {
+    const u = eio(seg(t, 4.3, 6.1));
+    const lz = lerp(Math.log10(z0), Math.log10(zM), u) + 0.02 * seg(t, 6.1, 7.9);
+    const z = Math.pow(10, lz);
+    const s = [lerp(mS0[0], 540, u), lerp(mS0[1], 900, u)];
+    return { C: [MOON.x - (s[0] - S0[0]) / z, MOON.y - (s[1] - S0[1]) / z], z };
+  }
+  // 7.3+ the outside level blows past toward the crater (accelerating), crater drifts to the ring centre
+  const zA = zM * Math.pow(10, 0.02), k = ei(seg(t, 7.9, 8.9));
+  const z = zA * Math.pow(9, k);
+  const cS0 = [540 + (CRATER[0] - MOON.x) * zA, 900 + (CRATER[1] - MOON.y) * zA];
+  const s = [lerp(cS0[0], 540, eio(seg(t, 7.9, 8.9))), lerp(cS0[1], 980, eio(seg(t, 7.9, 8.9)))];
+  return { C: [CRATER[0] - (s[0] - S0[0]) / z, CRATER[1] - (s[1] - S0[1]) / z], z };
+}
+const toS = (c, p) => [(p[0] - c.C[0]) * c.z + S0[0], (p[1] - c.C[1]) * c.z + S0[1]];
+
+function starField(p, c, seed, n) {
+  // parallax: the stars take 0.18 of the zoom (in log terms) around the screen centre
+  const zs = Math.pow(c.z / 0.0596, 0.18), R = rng(seed);
+  const G = g(p, { transform: `translate(${S0[0]},${S0[1]}) scale(${zs.toFixed(4)}) translate(${-S0[0]},${-S0[1]})` });
+  for (let i = 0; i < n; i++) {
+    const x = -900 + R() * (W + 1800), y = -1400 + R() * (H + 2800), k = R(), rr = k < 0.7 ? 1.3 + R() * 1.3 : 2.4 + R() * 1.8;
+    el('circle', { cx: r1(x), cy: r1(y), r: r1(rr / Math.sqrt(zs)), fill: k < 0.55 ? C.mist : k < 0.85 ? C.cream : C.sun }, G);
+  }
+  const R2 = rng(seed + 7);
+  for (let i = 0; i < 9; i++) { const x = R2() * W, y = R2() * H, ph = R2() * 6.28; sparkle(G, r1(x), r1(y), r1(7 * (1 + 0.16 * Math.sin(ph + performanceT * 1.9))), R2() < 0.5 ? C.cream : C.sun); }
+}
+let performanceT = 0;
+
+function earth(p, x, y, R) {
+  if (R > 14) halo(p, x, y, R * 1.08 + 10, R * 1.18 + 22); else halo(p, x, y, 22, 40);
+  const G = g(p, { 'clip-path': clipOf('circle', { cx: r1(x), cy: r1(y), r: r1(R) }) });
+  const dx = R * 0.2, dy = R * 0.17;
+  const land = (q, dark) => {
+    el('circle', { cx: r1(x), cy: r1(y), r: r1(R), fill: dark ? C.blueD : C.blue }, q);
+    if (R < 6) return;
+    const A = [[-0.35, -0.3, 0.42], [0.35, 0.25, 0.38], [-0.1, 0.55, 0.22], [0.5, -0.45, 0.2]];
+    A.forEach(([u, v, s], i) => el('path', { d: blobPath(Array.from({ length: 7 }, (_, j) => { const a = j / 7 * 6.283; const rr = s * R * (0.8 + 0.25 * Math.sin(a * 3 + i)); return [x + u * R + Math.cos(a) * rr, y + v * R + Math.sin(a) * rr * 0.8]; })), fill: dark ? C.mintD : C.mint }, q));
+    [[-0.2, -0.62, 0.34], [0.15, 0.05, 0.28], [-0.55, 0.3, 0.22]].forEach(([u, v, s]) => el('rect', { x: r1(x + (u - s) * R), y: r1(y + v * R), width: r1(2 * s * R), height: r1(0.1 * R), rx: r1(0.05 * R), fill: dark ? C.creamD : C.cream }, q));
+  };
+  land(g(G), true);
+  land(g(g(G, { 'clip-path': clipOf('circle', { cx: r1(x - dx), cy: r1(y - dy), r: r1(R) }) })), false);
+}
+function moon(p, x, y, R) {
+  if (R > 9) halo(p, x, y, R * 1.08 + 10, R * 1.18 + 22); else halo(p, x, y, 11, 20);
+  const G = g(p, { 'clip-path': clipOf('circle', { cx: r1(x), cy: r1(y), r: r1(R) }) });
+  const dx = R * 0.2, dy = R * 0.16;
+  const face = (q, dark) => {
+    el('circle', { cx: r1(x), cy: r1(y), r: r1(R), fill: dark ? C.creamD : C.cream }, q);
+    if (R < 6) return;
+    const cr = [[-0.42, -0.3, 0.2], [0.3, -0.5, 0.12], [-0.1, 0.35, 0.16], [0.5, 0.1, 0.1], [-0.55, 0.35, 0.09], [0.05, -0.08, 0.07], [0.17, 0.21, 0.09]];
+    cr.forEach(([u, v, s]) => el('circle', { cx: r1(x + u * R), cy: r1(y + v * R), r: r1(s * R), fill: dark ? C.mist : C.creamD }, q));
+  };
+  face(g(G), true);
+  face(g(g(G, { 'clip-path': clipOf('circle', { cx: r1(x - dx), cy: r1(y - dy), r: r1(R) }) })), false);
+}
+
+// ---------- Lumi, our guide: dome lander with a lens eye ----------
+// P: look [lx,ly], lid 0..1, zoom 0..1, sq squash, rot deg, legs 0..1 (folded→out), flame 0..1
+function lumi(p, x, y, s, P = {}) {
+  const u = v => r1(v * s), q = P.sq || 0, kx = 1 + q, ky = 1 - q * 0.85;
+  const G = g(p, { transform: `translate(${r1(x)},${r1(y)}) rotate(${r1(P.rot || 0)}) scale(${kx.toFixed(4)},${ky.toFixed(4)})` });
+  const [lx, ly] = P.look || [0, 0], legs = P.legs == null ? 1 : P.legs;
+  const fl = P.flame || 0;
+  if (fl > 0.02) {
+    el('path', { d: `M${u(-0.13)},${u(0.3)}Q0,${u(0.3 + 0.55 * fl)} ${u(0.13)},${u(0.3)}Z`, fill: C.coral }, G);
+    el('path', { d: `M${u(-0.07)},${u(0.3)}Q0,${u(0.3 + 0.32 * fl)} ${u(0.07)},${u(0.3)}Z`, fill: C.sun }, G);
+  }
+  for (const sx of [-1, 1]) {
+    const a = (sx * (28 + 14 * legs)) * Math.PI / 180, L = 0.42;
+    const x0 = sx * 0.2, y0 = 0.2, x1 = x0 + Math.sin(a) * L, y1 = y0 + Math.cos(a) * L * (0.6 + 0.4 * legs);
+    el('path', { d: `M${u(x0)},${u(y0)}L${u(x1)},${u(y1)}`, stroke: C.mist, 'stroke-width': u(0.05), 'stroke-linecap': 'round' }, G);
+    el('rect', { x: u(x1 - 0.09), y: u(y1 - 0.02), width: u(0.18), height: u(0.05), rx: u(0.025), fill: C.mist }, G);
+  }
+  // body: a dome on a short skirt, one shade step
+  const dome = `M${u(-0.36)},${u(0.22)}L${u(-0.36)},${u(0.02)}A${u(0.36)},${u(0.36)} 0 0 1 ${u(0.36)},${u(0.02)}L${u(0.36)},${u(0.22)}Q${u(0.36)},${u(0.3)} ${u(0.28)},${u(0.3)}L${u(-0.28)},${u(0.3)}Q${u(-0.36)},${u(0.3)} ${u(-0.36)},${u(0.22)}Z`;
+  shaded(G, 'path', { d: dome }, C.sun, C.sunD, 0.06 * s, 0.05 * s);
+  el('rect', { x: u(-0.36), y: u(0.16), width: u(0.72), height: u(0.05), fill: C.sunD }, G);
+  // beacon on a short mast (lags half a beat: P.ant)
+  const AG = g(G, { transform: `rotate(${r1(P.ant || 0)} 0 ${u(-0.33)})` });
+  el('path', { d: `M0,${u(-0.33)}L0,${u(-0.5)}`, stroke: C.mist, 'stroke-width': u(0.035), 'stroke-linecap': 'round' }, AG);
+  el('circle', { cx: 0, cy: u(-0.53), r: u(0.05), fill: C.coral }, AG);
+  // lens
+  const z = P.zoom || 0, cx = lx * 0.07 * s, cy = (-0.03 + ly * 0.05) * s;
+  const R0 = 0.2 * s, R1 = 0.155 * s;
+  if (z > 0.005) el('circle', { cx: r1(cx), cy: r1(cy), r: r1(R0 * (1 + 0.17 * z)), fill: C.creamD }, G);
+  el('circle', { cx: r1(cx), cy: r1(cy), r: r1(R0 * (1 + 0.07 * z)), fill: C.cream }, G);
+  if (z > 0.005) for (let i = 0; i < 6; i++) { const a = z * 1.4 + i * Math.PI / 3, rr = (R0 * (1 + 0.07 * z) + R1) / 2; el('circle', { cx: r1(cx + Math.cos(a) * rr), cy: r1(cy + Math.sin(a) * rr), r: r1(0.012 * s * Math.min(1, z * 2.5)), fill: C.creamD }, G); }
+  el('circle', { cx: r1(cx), cy: r1(cy), r: r1(R1), fill: C.night }, G);
+  const Lg = g(G, { 'clip-path': clipOf('circle', { cx: r1(cx), cy: r1(cy), r: r1(R1) }) });
+  const ir = 0.095 * s * (1 - 0.3 * z) * (1 + 0.2 * (P.wide || 0)), ix = cx + lx * 0.035 * s, iy = cy + ly * 0.025 * s;
+  el('circle', { cx: r1(ix), cy: r1(iy), r: r1(ir), fill: C.blue }, Lg);
+  el('circle', { cx: r1(ix), cy: r1(iy), r: r1(ir * 0.45), fill: C.night }, Lg);
+  el('circle', { cx: r1(ix - ir * 0.42), cy: r1(iy - ir * 0.45), r: r1(ir * 0.3), fill: C.cream }, Lg);
+  const lid = P.lid || 0;
+  if (lid > 0.005) { const RL = R1 * 1.7; el('circle', { cx: r1(cx), cy: r1(cy - R1 - RL + 2 * R1 * lid), r: r1(RL), fill: C.sunD }, Lg); }
+  for (const sx of [-1, 1]) el('ellipse', { cx: r1(cx + sx * 0.25 * s), cy: r1(cy + 0.11 * s), rx: u(0.04), ry: u(0.025), fill: C.coral }, G);
+  return G;
+}
+const lumiLens = (x, y, s, P) => [x + (P.look[0] * 0.07) * s, y + (-0.03 + P.look[1] * 0.05) * s];
+
+// dotted sight line from A to B, stopping `gap` short of B
+function dotsAB(p, t, t0, t1, A, B, gap) {
+  if (t < t0) return;
+  const len = Math.hypot(B[0] - A[0], B[1] - A[1]), d0 = 36, d1 = len - gap, sp = 22, rr = 4.2;
+  if (d1 <= d0) return;
+  const front = lerp(d0, d1, eio(seg(t, t0, t1)));
+  const off = t > t1 ? (16 * (t - t1)) % sp : 0;
+  for (let d = d0 + off - sp; d <= Math.min(front, d1) + 0.01; d += sp) {
+    if (d < d0) continue;
+    const k = Math.min(backE(clamp((front - d) / 60), 2.2), clamp((d - d0) / sp + 1), clamp((d1 - d) / sp + 0.02));
+    if (k <= 0.02) continue;
+    el('circle', { cx: r1(A[0] + (B[0] - A[0]) * d / len), cy: r1(A[1] + (B[1] - A[1]) * d / len), r: r1(rr * k), fill: C.sun }, p);
+  }
+}
+// next-stop ring (spring lock, dashed outer ring, leader, two-line label, RTL)
+function ringAt(p, t, t0, x, y, r, tag, label, lx, ly, id) {
+  if (t < t0) return;
+  const rr = r + r * 2.4 * (1 - spr(t, t0, 15, 8.5));
+  el('circle', { cx: r1(x), cy: r1(y), r: r1(rr), fill: 'none', stroke: C.sun, 'stroke-width': 5 }, p);
+  const ko = eo(seg(t, t0 + 0.08, t0 + 0.32));
+  if (ko > 0) el('circle', { cx: r1(x), cy: r1(y), r: r1(rr + 16 * ko), fill: 'none', stroke: C.sun, 'stroke-width': 3, 'stroke-dasharray': '3 11', 'stroke-dashoffset': r1(-(t - t0) * 10), 'stroke-linecap': 'round' }, p);
+  if (!label) return;
+  const a = Math.atan2(ly - y, lx - x), x1 = x + Math.cos(a) * (r + 26), y1 = y + Math.sin(a) * (r + 26);
+  const ex = lx + 18, ey = ly > y ? ly - 62 : ly + 36;
+  const kl = eio(seg(t, t0 + 0.3, t0 + 0.6));
+  if (kl > 0) el('path', { d: `M${r1(x1)},${r1(y1)}L${r1(lerp(x1, ex, kl))},${r1(lerp(y1, ey, kl))}`, stroke: C.sun, 'stroke-width': 3, 'stroke-linecap': 'round' }, p);
+  if (tag) wipeText(p, lx, ly - 34, tag, { 'font-family': 'Vaz', 'font-size': 34, 'font-weight': 700, fill: C.sun }, eo(seg(t, t0 + 0.45, t0 + 0.72)), 40, id + 'a');
+  wipeText(p, lx, ly + 44, label, { 'font-family': 'Vaz', 'font-size': 60, 'font-weight': 700, fill: C.cream }, eo(seg(t, t0 + 0.55, t0 + 0.85)), 66, id + 'b');
+}
+
+// ---------- the city level (drawn inside the crater ring) ----------
+function city(p, t, ox, oy, k) {
+  // city-level coordinates are screen coords at k = 1, scaled about (ox, oy) which maps to (540, 980)
+  const G = g(p, { transform: `translate(${r1(ox)},${r1(oy)}) scale(${k.toFixed(4)}) translate(-540,-980)` });
+  el('rect', { x: -2000, y: -2000, width: W + 4000, height: H + 4000, fill: C.night }, G);
+  const R = rng(91);
+  for (let i = 0; i < 120; i++) { const x = -200 + R() * (W + 400), y = -200 + R() * 1350, kk = R(); el('circle', { cx: r1(x), cy: r1(y), r: r1(kk < 0.7 ? 1.6 : 3), fill: kk < 0.55 ? C.mist : kk < 0.85 ? C.cream : C.sun }, G); }
+  // Earth hanging in the sky, true to the story (small)
+  earth(G, 190, 640, 62);
+  // far crater rim, dim lighter steps
+  el('path', { d: blobPath([[-300, 1300], [-120, 1150], [120, 1185], [330, 1120], [560, 1170], [780, 1110], [1000, 1175], [1250, 1140], [1400, 1300], [1400, 1500], [-300, 1500]]), fill: C.n3 }, G);
+  // towers (behind the domes)
+  const tower = (x, w, h, ph) => {
+    shaded(G, 'rect', { x: x - w / 2, y: 1270 - h, width: w, height: h + 40, rx: w * 0.3 }, C.cream, C.creamD, w * 0.22, 0);
+    for (let j = 0; j < Math.floor(h / 62); j++) el('rect', { x: r1(x - w * 0.2), y: r1(1270 - h + 50 + j * 62), width: r1(w * 0.4), height: 14, rx: 7, fill: (j + ph) % 3 === 0 ? C.sun : C.mist }, G);
+    halo(G, x, 1270 - h - 26, 22, 36);
+    el('path', { d: `M${x},${1270 - h}L${x},${1270 - h - 26}`, stroke: C.mist, 'stroke-width': 5, 'stroke-linecap': 'round' }, G);
+    el('circle', { cx: x, cy: 1270 - h - 26, r: 11, fill: C.coral }, G);
+  };
+  tower(372, 78, 430, 0); tower(712, 66, 560, 1); tower(930, 54, 330, 2);
+  // ground: regolith, one shade step, with small craters
+  shaded(G, 'path', { d: blobPath([[-400, 1290], [100, 1262], [540, 1272], [980, 1258], [1480, 1290], [1480, 2300], [-400, 2300]]) }, C.cream, C.creamD, 0, -60);
+  [[150, 1560, 70, 18], [700, 1660, 110, 24], [960, 1450, 50, 12], [380, 1800, 90, 20]].forEach(([x, y, rx, ry]) => { el('ellipse', { cx: x, cy: y, rx, ry, fill: C.creamD }, G); el('ellipse', { cx: x + rx * 0.12, cy: y - ry * 0.2, rx: rx * 0.7, ry: ry * 0.55, fill: C.cream }, G); });
+  // domes (glass)
+  const dome = (x, r, col, colD) => {
+    const d = `M${x - r},1282A${r},${r} 0 0 1 ${x + r},1282Z`;
+    shaded(G, 'path', { d }, col, colD, r * 0.24, r * 0.12);
+    for (const f of [-0.5, 0, 0.5]) el('path', { d: `M${r1(x + f * r)},1282Q${r1(x + f * r * 0.55)},${r1(1282 - r * 0.92)} ${r1(x + f * r * 0.06)},${r1(1282 - r)}`, fill: 'none', stroke: colD, 'stroke-width': 4, 'stroke-linecap': 'round' }, G);
+    el('rect', { x: x - r - 10, y: 1276, width: 2 * r + 20, height: 22, rx: 11, fill: C.mist }, G);
+  };
+  dome(205, 128, C.mint, C.mintD); dome(560, 238, C.blue, C.blueD); dome(890, 150, C.blue, C.blueD);
+  // a walkway between the domes
+  el('rect', { x: 320, y: 1250, width: 120, height: 34, rx: 17, fill: C.creamD }, G);
+  el('rect', { x: 790, y: 1252, width: 60, height: 30, rx: 15, fill: C.creamD }, G);
+  // landing pad
+  el('ellipse', { cx: 820, cy: 1500, rx: 150, ry: 34, fill: C.coralD }, G);
+  el('ellipse', { cx: 812, cy: 1494, rx: 128, ry: 26, fill: C.coral }, G);
+  el('ellipse', { cx: 812, cy: 1494, rx: 56, ry: 11, fill: C.coralD }, G);
+  return G;
+}
+
+// ---------- corner instrument ----------
+function fmtKm(km) {
+  if (km >= 100) return Math.round(km / (km >= 100000 ? 1000 : km >= 10000 ? 100 : 10)) * (km >= 100000 ? 1000 : km >= 10000 ? 100 : 10);
+  return Math.round(km * 10) / 10;
+}
+function instrument(p, t, fovKm) {
+  const x1 = 1010, y = 1790, w = 250;
+  el('rect', { x: x1 - w - 28, y: y - 118, width: w + 56, height: 150, rx: 22, fill: C.night }, p);
+  const tg = el('text', { x: x1, y: y - 74, 'text-anchor': 'end', 'font-family': 'Vaz', 'font-size': 22, 'font-weight': 700, fill: C.mist }, p); tg.textContent = 'میدان دید';
+  const n = el('text', { x: x1, y: y - 30, 'text-anchor': 'end', 'font-family': 'Jost', 'font-size': 38, 'font-weight': 700, fill: C.cream, 'letter-spacing': 1 }, p);
+  n.textContent = fmtKm(fovKm).toLocaleString('en-US') + ' km';
+  // log ribbon: 1,000,000 km (left) → 1 km (right)
+  el('rect', { x: x1 - w, y: y - 5, width: w, height: 10, rx: 5, fill: C.n3 }, p);
+  const pos = km => x1 - w + w * clamp((6 - Math.log10(km)) / 6);
+  el('rect', { x: x1 - w, y: y - 5, width: r1(pos(fovKm) - (x1 - w)), height: 10, rx: 5, fill: C.sun }, p);
+  [[12742, C.blue], [3474, C.cream], [6, C.sun]].forEach(([km, col]) => { const xx = pos(km), lit = fovKm <= km * 1.05; el('circle', { cx: r1(xx), cy: y, r: lit ? 11 : 8, fill: lit ? col : C.n2, stroke: col, 'stroke-width': 3 }, p); });
+}
+
+// ---------- the film ----------
+window.DUR = 11.2;
+window.EV = [{ t: 0.25, type: 'pad' }, { t: 2.62, type: 'blink' }, { t: 2.65, type: 'servo' }, { t: 2.75, type: 'blips', t1: 3.25 },
+  { t: 3.35, type: 'lock' }, { t: 4.3, type: 'whoosh' }, { t: 6.25, type: 'lock' }, { t: 7.9, type: 'whoosh' }, { t: 8.8, type: 'title' }, { t: 10.0, type: 'land' }];
+function render(t) {
+  performanceT = t;
+  while (svgRoot.firstChild) svgRoot.removeChild(svgRoot.firstChild);
+  uid = 0; TXT = [];
+  defs = el('defs', {}, svgRoot);
+  el('rect', { x: 0, y: 0, width: W, height: H, fill: C.night }, svgRoot);
+  const c = cam(t);
+  const space = g(svgRoot);
+  starField(space, c, 7, 260);
+  const eS = toS(c, [EARTH.x, EARTH.y]), mS = toS(c, [MOON.x, MOON.y]);
+  const eR = EARTH.R * c.z, mR = MOON.R * c.z;
+  if (eS[1] - eR < H + 400 && eR < 6000) earth(space, eS[0], eS[1], eR);
+  if (mR < 20000) moon(space, mS[0], mS[1], Math.max(mR, 3.2));
+
+  // Lumi: enters 2.55, looks at the Moon, blinks, zooms, fires; hops up and away at 3.95
+  const L = { x: 180, y: 990, s: 170 };
+  const lk = (() => { const a = Math.atan2(mS[1] - L.y, mS[0] - L.x); return [Math.cos(a), Math.sin(a)]; })();
+  if (t > 2.1 && t < 4.9) {
+    const ent = spr(t, 2.2, 11, 6.5);
+    const hop = ei(seg(t, 4.27, 4.75));
+    const ant = 14 * Math.exp(-4 * Math.max(0, t - 2.35)) * Math.sin(Math.max(0, t - 2.35) * 13) - 18 * Math.exp(-6 * Math.max(0, t - 4.35)) * seg(t, 4.27, 4.35);
+    const P = { look: [lerp(0.2, lk[0], eio(seg(t, 2.35, 2.6))), lerp(0, lk[1], eio(seg(t, 2.35, 2.6)))],
+      lid: Math.max(0, 1 - Math.abs(t - 2.62) / 0.07), zoom: eio(seg(t, 2.65, 2.9)) * (1 - eio(seg(t, 3.9, 4.15))),
+      sq: 0.16 * Math.sin(Math.PI * seg(t, 4.07, 4.27)) - 0.2 * Math.sin(Math.PI * seg(t, 4.27, 4.55)) + 0.06 * Math.exp(-5 * Math.max(0, t - 2.5)) * Math.sin(Math.max(0, t - 2.5) * 14),
+      legs: 1 - 0.6 * seg(t, 4.3, 4.5), flame: seg(t, 4.25, 4.35), ant, rot: lerp(-8, 0, ent) + 6 * hop };
+    const x = lerp(-180, L.x, ent), y = L.y - 1500 * hop;
+    lumi(svgRoot, x, y, L.s, P);
+    if (t < 4.3) dotsAB(svgRoot, t, 2.75, 3.25, lumiLens(x, y, L.s, P), mS, Math.max(40, mR + 30));
+  }
+  // ring on the Moon: locks in the true-scale pair, rides the Moon into the dive, leaves at 5.6
+  if (t >= 3.35 && t < 5.6) ringAt(svgRoot, t, 3.35, mS[0], mS[1], Math.max(38, mR + 24), 'مقصد بعدی', 'ماه', 1010, Math.min(mS[1] + Math.max(38, mR) + 190, 1560), 'moon');
+  // ring on the crater
+  const cS = toS(c, CRATER);
+  if (t >= 6.25 && t < 7.9) ringAt(svgRoot, t, 6.25, cS[0], cS[1], 74, '', 'اینجا', 1010, cS[1] + 330, 'crater');
+  // through the ring: the city grows inside it, the ring grows to cover
+  if (t >= 7.9) {
+    const u = seg(t, 7.9, 8.9), rr = lerp(74, 1500, ei(u) * 0.75 + u * 0.25);
+    const cx = cS[0], cy = cS[1];
+    const inside = g(svgRoot, { 'clip-path': clipOf('circle', { cx: r1(cx), cy: r1(cy), r: r1(rr) }) });
+    const kCity = Math.exp(lerp(Math.log(0.12), Math.log(1), eo(u))) * (1 + 0.03 * seg(t, 8.9, 11.2));
+    city(inside, t, cx, cy, kCity);
+    if (u < 1) el('circle', { cx: r1(cx), cy: r1(cy), r: r1(rr), fill: 'none', stroke: C.sun, 'stroke-width': 5 }, svgRoot);
+    // Lumi lands on the pad (screen layer), squash on touchdown, legs out
+    if (t > 9.2) {
+      const pad = [cx + (812 - 540) * kCity, cy + (1494 - 980) * kCity];
+      const d = eo(seg(t, 9.2, 10.0)), land = seg(t, 10.0, 10.3);
+      const y = lerp(-300, pad[1] - 0.5 * 120, d);
+      lumi(svgRoot, pad[0], y, 120, { look: [-0.3 * land, 0.4 - 0.6 * land], sq: 0.22 * Math.sin(Math.PI * land) * (1 - land * 0.4), legs: 0.4 + 0.6 * eo(seg(t, 9.6, 10.0)), flame: 1 - land, ant: 12 * Math.sin(Math.PI * 2 * land) * (1 - land), lid: Math.max(0, 1 - Math.abs(t - 10.7) / 0.07) });
+    }
+    // title
+    if (t >= 8.8) {
+      const k = spr(t, 8.8, 15, 7.5);
+      const ty = 470;
+      const G = g(svgRoot, { 'clip-path': clipOf('rect', { x: 0, y: ty - 200, width: W, height: 236 }) });
+      const tt = el('text', { x: 1000, y: r1(ty + 210 * (1 - k)), 'text-anchor': 'end', 'font-family': 'Vaz', 'font-size': 168, 'font-weight': 900, fill: C.cream }, G); tt.textContent = 'شهر ماه';
+      if (k > 0.98) TXT.push({ id: 'title', text: 'شهر ماه', x0: 440, y0: ty - 170, x1: 1000, y1: ty + 20 });
+      const kt = eo(seg(t, 9.0, 9.3));
+      if (kt > 0) { const G2 = g(svgRoot, { 'clip-path': clipOf('rect', { x: r1(1000 - 330 * kt), y: ty - 250, width: r1(340 * kt), height: 50 }) });
+        const tg = el('text', { x: 1000, y: ty - 212, 'text-anchor': 'end', 'font-family': 'Jost', 'font-size': 24, 'font-weight': 700, fill: C.sun, 'letter-spacing': 6 }, G2); tg.textContent = 'MOON CITY'; }
+      el('rect', { x: 1000 - 300 * eo(seg(t, 8.95, 9.35)), y: ty + 44, width: r1(300 * eo(seg(t, 8.95, 9.35))), height: 8, rx: 4, fill: C.sun }, svgRoot);
+    }
+  }
+  // instrument: FOV (vertical) in km; city level about 6 km
+  const fovSpace = H / c.z;
+  const fov = t < 7.9 ? fovSpace : Math.pow(10, lerp(Math.log10(H / (430 / MOON.R * Math.pow(10, 0.02))), Math.log10(6), eio(seg(t, 7.9, 8.9))));
+  instrument(svgRoot, t, fov);
+}
+window.render = render;
+window.TEXTS = t => { render(t); return TXT; };
+document.fonts.load('900 40px Vaz').then(() => Promise.all([document.fonts.load('700 40px Vaz'), document.fonts.load('700 40px Jost')])).then(() => { render(0); window.READY = true; });
+</script>
+</body></html>

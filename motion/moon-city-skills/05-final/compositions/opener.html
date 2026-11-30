@@ -1,0 +1,27 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #opener-wrap { position: absolute; inset: 0; background: #000; }
+    #opener-video { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: cover; }
+    @font-face { font-family: "Vazirmatn"; src: url("assets/fonts/vazirmatn-arabic-900-normal.woff2") format("woff2"); font-weight: 900; }
+    @font-face { font-family: "Vazirmatn"; src: url("assets/fonts/vazirmatn-arabic-700-normal.woff2") format("woff2"); font-weight: 700; }
+    #opener-hookbox { position: absolute; left: 120px; right: 120px; top: 330px; height: 130px; overflow: hidden; }
+    #opener-hook { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-family: "Vazirmatn"; font-weight: 900; font-size: 84px; line-height: 130px; color: #FFF4E2; }
+    #opener-hook span { color: #FFC84A; }
+  </style>
+  <div id="root" data-composition-id="opener" data-width="1080" data-height="1920">
+    <div id="opener-wrap">
+      <video id="opener-video" class="clip" data-start="0" data-duration="11.2" data-track-index="0" muted playsinline src="assets/video/01-lemo.mp4"></video>
+    </div>
+    <div id="opener-hookbox">
+      <div id="opener-hook" dir="rtl" class="clip" data-start="0" data-duration="2.4" data-track-index="1" data-var-text="hook">۵ اسکیل، <span>یک فیلم</span></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.to('#opener-wrap', { x: -70, scale: 0.96, duration: 0.5, ease: 'power3.inOut' }, 10.7);
+    tl.fromTo('#opener-hookbox', { yPercent: 0 }, { yPercent: -100, duration: 0.35, ease: 'power3.in' }, 1.95);
+tl.fromTo('#opener-hook', { scale: 1.06 }, { scale: 1, duration: 0.6, ease: 'expo.out' }, 0);
+    window.__timelines['opener'] = tl;
+  </script>
+</template>

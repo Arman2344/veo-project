@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<!-- built with onetake (github.com/feitangyuan/onetake, PolyForm Noncommercial 1.0.0) · lineage otk-7f3e1c -->
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<title>Moon City — one dot home</title>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:#15131c}canvas{display:block}</style>
+<script src="look.js"></script>
+<script src="vazir.js"></script>
+<script src="motion.js"></script>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// Concept: one dot is the whole film. A light in Moon City is tapped, opens into a message, folds back into the dot,
+// and the dot itself is the message that flies home to Earth. Everything is f(t). Contract: __seek, __ready, __meta, __motion, __events.
+const W = 1080, H = 1920, DUR = 9.0, FPS = 30;
+const { ease, seg, lerp, clamp, spring, ring, morphRect, camera, view, project, lattice, press, cursor, impact, drift, shake, screenTravel } = OM;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const COL = (window.LOOK && LOOK.color) || { ground: '#15131c', deep: '#08070b', card: '#1f1c29', line: '#34313f', mute: '#807c8c', ink: '#efece6', accent: '#7c6cff', accent2: '#f4c64f' };
+const FA = w => `${w} {S}px Vazirmatn`;
+const font = (w, s) => `${w} ${s}px Vazirmatn`;
+
+// ---------- the world ----------
+const MAP = { x: 140, y: 640, w: 800, h: 660, r: 40 };
+const DOT0 = { x: 640, y: 905 };                       // the light in the city
+const MSG = { x: 110, y: 1360, w: 860, h: 300, r: 40 }; // the message card
+const SEND = { x: 210, y: 1590 };                      // send button (RTL: on the left)
+const EARTH = { x: 540, y: -1500, r: 200 };
+const TEXT = 'سلام زمین، رسیدیم';
+const T = { pullOut: [0.55, 1.35], head: 1.15, tap: 2.05, open: [2.15, 2.75], type: [2.9, 4.3], send: 4.85, fold: [4.95, 5.3], fly: [5.3, 6.35], land: 6.35, word: 6.6, rest: 7.3 };
+
+// the hand: one spline; it comes up from the bottom right, taps the light, waits, taps send, leaves
+const HAND = [
+  { t: 1.2, x: 1180, y: 1700 }, { t: 1.75, x: 760, y: 1010 }, { t: 2.05, x: 652, y: 920 }, { t: 2.6, x: 760, y: 1180 },
+  { t: 3.4, x: 830, y: 1780 }, { t: 4.4, x: 330, y: 1700 }, { t: 4.85, x: 222, y: 1604 }, { t: 5.3, x: 260, y: 1680 }, { t: 6.0, x: -200, y: 2100 } ];
+const CLICKS = [T.tap, T.send];
+
+// camera keys: start inside the dot, pull out to the card, settle; whip up with the dot to Earth (key the landing
+// before the snap), settle; slow push in the rest
+const CAM = [
+  { t: 0, x: DOT0.x, y: DOT0.y, zoom: 4.2 },
+  { t: 0.55, x: DOT0.x, y: DOT0.y, zoom: 4.0 },
+  { t: 1.35, x: 540, y: 1000, zoom: 1, curve: ease.expoOut },
+  { t: 2.15, x: 540, y: 1010, zoom: 1.0 },
+  { t: 2.75, x: 540, y: 1150, zoom: 1.0, curve: ease.quartOut },
+  { t: 5.2, x: 540, y: 1160, zoom: 1.0 },
+  { t: 6.6, x: 540, y: EARTH.y + 260, zoom: 1.0 },
+  { t: 9.0, x: 540, y: EARTH.y + 230, zoom: 1.06, curve: ease.sineInOut },
+];
+function camAt(t) {
+  const c = camera(t, CAM, { W, H });
+  // during the flight the operator chases the dot, a little ahead of it, so it never leaves the frame
+  if (t > 5.2 && t < 6.6) c.y = clamp(dotAt(t).y + 230 * seg(t, T.fly[0], T.fly[1]), EARTH.y + 260, 1160);
+  const s = shake(t, T.land, { amp: 10, decay: 8, freq: 17, seed: 3 });
+  // a hand on the camera: a slow two-sine float, zero in the holds
+  const live = seg(t, 1.35, 1.8) * (1 - seg(t, 4.6, 5.2)) + seg(t, 6.6, 7.2);
+  return { x: c.x + s.x + live * 4 * Math.sin(t * 1.3), y: c.y + s.y + live * 3 * Math.sin(t * 0.9 + 1), zoom: c.zoom, rot: s.rot };
+}
+
+// where the dot is (world), and its radius
+function dotAt(t) {
+  if (t < T.fold[0]) return { x: DOT0.x, y: DOT0.y, r: 14 };
+  if (t < T.fly[0]) { // the card folds back into a dot at the send button's height, centred
+    const k = ease.expoOut(seg(t, T.fold[0], T.fold[1]));
+    return { x: lerp(MSG.x + MSG.w / 2, 540, k), y: MSG.y + MSG.h / 2, r: 16 };
+  }
+  const k = ease.expoInOut(seg(t, T.fly[0], T.fly[1]));
+  const y0 = MSG.y + MSG.h / 2, y1 = EARTH.y + EARTH.r * 0.15;
+  return { x: 540 + Math.sin(k * Math.PI) * 120, y: lerp(y0, y1, k), r: 16 * (1 + 0.6 * Math.sin(k * Math.PI)) };
+}
+
+// ---------- drawing helpers ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function glowDot(x, y, r, a = 1) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 5);
+  g.addColorStop(0, `rgba(244,198,79,${0.55 * a})`); g.addColorStop(1, 'rgba(244,198,79,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 5, 0, 7); ctx.fill();
+  ctx.fillStyle = COL.accent2; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+}
+function drawMap(t, dim) {
+  ctx.save(); ctx.globalAlpha = 1 - 0.55 * dim;
+  rr(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r); ctx.fillStyle = COL.card; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = COL.line; ctx.stroke();
+  ctx.save(); rr(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r); ctx.clip();
+  // the crater the city sits in: concentric contour lines
+  for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.ellipse(560, 980, 120 + i * 70, 80 + i * 48, -0.12, 0, 7); ctx.strokeStyle = COL.line; ctx.lineWidth = 2; ctx.stroke(); }
+  // roads
+  ctx.strokeStyle = COL.mute; ctx.globalAlpha *= 0.55; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(260, 1180); ctx.quadraticCurveTo(420, 1000, 640, 905); ctx.quadraticCurveTo(760, 860, 860, 760); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(380, 760); ctx.lineTo(520, 1060); ctx.stroke();
+  ctx.globalAlpha /= 0.55;
+  // domes (semicircles) and the landing pad
+  [[300, 860, 46], [470, 1110, 60], [770, 1050, 52], [700, 740, 34]].forEach(([x, y, r]) => { ctx.beginPath(); ctx.arc(x, y, r, Math.PI, 0); ctx.closePath(); ctx.fillStyle = COL.line; ctx.fill(); ctx.strokeStyle = COL.mute; ctx.lineWidth = 2; ctx.stroke(); });
+  ctx.beginPath(); ctx.ellipse(330, 1200, 56, 20, 0, 0, 7); ctx.strokeStyle = COL.accent; ctx.lineWidth = 3; ctx.stroke();
+  // other lights, dim and still
+  [[300, 840], [470, 1080], [770, 1025], [700, 725], [520, 1060]].forEach(([x, y]) => { ctx.fillStyle = COL.mute; ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill(); });
+  ctx.restore(); ctx.restore();
+}
+function headline(t) {
+  // two lines rise from behind their own clip, right-aligned (RTL)
+  const lines = [['از ماه', 0], ['به زمین', 0.12]];
+  lines.forEach(([s, d], i) => {
+    const k = spring(t - T.head - d, 0.72, 16), y = 430 + i * 132;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, y - 130, W, 160); ctx.clip();
+    ctx.font = font(900, 124); ctx.textAlign = 'right'; ctx.fillStyle = i ? COL.accent2 : COL.ink;
+    ctx.fillText(s, 940, y + 150 * (1 - k)); ctx.restore();
+  });
+}
+function messageCard(t) {
+  const open = morphRect(t, T.open[0], T.open[1], { x: DOT0.x - 14, y: DOT0.y - 14, w: 28, h: 28, r: 14 }, MSG, { spring: { zeta: 0.74, omega: 15 } });
+  const fold = morphRect(t, T.fold[0], T.fold[1], MSG, { x: 540 - 16, y: MSG.y + MSG.h / 2 - 16, w: 32, h: 32, r: 16 });
+  const R = t < T.fold[0] ? open : fold;
+  if (t < T.open[0] || (t >= T.fold[0] && fold.k > 0.995)) return;
+  const k = t < T.fold[0] ? clamp(open.k) : 1 - fold.k;
+  ctx.save();
+  rr(R.x, R.y, R.w, R.h, R.r); ctx.fillStyle = k > 0.5 ? COL.card : COL.accent2; ctx.fill();
+  if (k > 0.5) { ctx.lineWidth = 2; ctx.strokeStyle = COL.line; ctx.stroke(); }
+  ctx.clip();
+  if (k > 0.6) {
+    const a = seg(k, 0.6, 1); ctx.globalAlpha = a;
+    // the typed line, right to left; caret solid while typing, blinking after
+    const n = Math.floor(TEXT.length * seg(t, T.type[0], T.type[1])), s = TEXT.slice(0, n);
+    ctx.font = font(700, 58); ctx.textAlign = 'right'; ctx.fillStyle = COL.ink;
+    ctx.fillText(s, R.x + R.w - 60, R.y + 128);
+    const tw = ctx.measureText(s).width, typing = t < T.type[1] + 0.05, blink = typing || Math.floor((t - T.type[1]) * 2.2) % 2 === 0;
+    if (blink && t >= T.type[0] - 0.4) { ctx.fillStyle = COL.accent2; ctx.fillRect(R.x + R.w - 66 - tw - 8, R.y + 78, 5, 66); }
+    // a soft rule and the send button
+    ctx.fillStyle = COL.line; ctx.fillRect(R.x + 50, R.y + 172, R.w - 100, 2);
+    const p = press(t, T.send, { depth: 0.2 });
+    const bx = SEND.x, by = SEND.y, br = 46 * p.s;
+    ctx.fillStyle = p.active ? COL.accent2 : COL.accent; ctx.beginPath(); ctx.arc(bx, by, br, 0, 7); ctx.fill();
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(bx + 16, by); ctx.lineTo(bx - 14, by); ctx.moveTo(bx - 2, by - 13); ctx.lineTo(bx - 15, by); ctx.lineTo(bx - 2, by + 13); ctx.stroke();
+  }
+  ctx.restore();
+}
+function earth(t) {
+  const im = impact(t, T.land, { sqx: 0.08, sqy: 0.1 });
+  const { x, y, r } = EARTH;
+  // ripples leaving the landing
+  [0, 0.16].forEach(d => { const u = seg(t, T.land + d, T.land + d + 0.9); if (u <= 0 || u >= 1) return;
+    ctx.strokeStyle = `rgba(244,198,79,${(1 - u) * 0.8})`; ctx.lineWidth = 6 * (1 - u) + 1; ctx.beginPath(); ctx.arc(x, y, r + 20 + u * 260, 0, 7); ctx.stroke(); });
+  ctx.save(); ctx.translate(x, y); ctx.scale(im.sx, im.sy);
+  const g = ctx.createRadialGradient(-60, -70, 20, 0, 0, r * 1.05);
+  g.addColorStop(0, '#9d90ff'); g.addColorStop(1, '#4b3fc0');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.clip();
+  ctx.fillStyle = 'rgba(239,236,230,0.85)';
+  [[-60, -50, 70, 46, 0.5], [60, 50, 64, 40, -0.4], [-10, 120, 36, 22, 0]].forEach(([cx, cy, rx, ry, a]) => { ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, a, 0, 7); ctx.fill(); });
+  // the landing lights a gold spot that stays
+  const lit = seg(t, T.land, T.land + 0.25);
+  if (lit > 0) glowDot(0, r * 0.15, 12 * lit, lit);
+  ctx.restore(); ctx.restore();
+}
+function delivered(t) {
+  if (t < T.word) return;
+  const k = spring(t - T.word, 0.55, 18), y = EARTH.y + EARTH.r + 150;
+  ctx.save(); ctx.translate(540, y); ctx.scale(lerp(0.7, 1, clamp(k, 0, 1.2)), k);
+  ctx.font = font(900, 96); ctx.textAlign = 'center'; ctx.fillStyle = COL.ink; ctx.fillText('رسید', 40, 0);
+  // the tick pops after the word
+  const tk = spring(t - T.word - 0.18, 0.5, 20);
+  ctx.translate(-120, -34); ctx.scale(tk, tk); ctx.strokeStyle = COL.accent2; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(-30, 0); ctx.lineTo(-8, 24); ctx.lineTo(34, -26); ctx.stroke();
+  ctx.restore();
+}
+function trail(t) {
+  if (t < T.fly[0] || t > T.land + 0.3) return;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 18; i++) {
+    const a = t - i * 0.016, b = t - (i + 1) * 0.016; if (b < T.fly[0]) break;
+    const p = dotAt(Math.min(a, T.land)), q = dotAt(Math.min(b, T.land));
+    ctx.strokeStyle = `rgba(244,198,79,${0.7 * (1 - i / 18)})`; ctx.lineWidth = 22 * (1 - i / 18);
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+  }
+}
+function drawHand(t) {
+  if (t < HAND[0].t || t > HAND[HAND.length - 1].t) return;
+  const c = cursor(t, HAND, CLICKS, { down: 0.84, hold: 0.14 });
+  ctx.save(); ctx.translate(c.x, c.y); ctx.scale(1.5 * c.s, 1.5 * c.s);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 44); ctx.lineTo(11, 33); ctx.lineTo(19, 52); ctx.lineTo(27, 48); ctx.lineTo(19, 30); ctx.lineTo(34, 30); ctx.closePath();
+  ctx.fillStyle = COL.ink; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = COL.deep; ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- the frame ----------
+function frame(t) {
+  const cam = camAt(t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = COL.ground; ctx.fillRect(0, 0, W, H);
+  // far lattice so camera moves read, and a few far stars
+  const L = lattice(cam, { depth: 1.2, spacing: 60, px: 1.6, W, H });
+  ctx.setTransform(...L.matrix); ctx.fillStyle = COL.line;
+  for (let y = L.y0; y <= L.y1; y += L.spacing) for (let x = L.x0; x <= L.x1; x += L.spacing) { ctx.beginPath(); ctx.arc(x, y, L.r, 0, 7); ctx.fill(); }
+  const Ms = view(cam, { W, H, depth: 0.8 }); ctx.setTransform(...Ms);
+  const R = OM.rng(5);
+  for (let i = 0; i < 90; i++) { const x = R() * 1400 - 160, y = -2600 + R() * 4200, s = 1.5 + R() * 2.5; ctx.fillStyle = i % 6 ? COL.mute : COL.accent2; ctx.beginPath(); ctx.arc(x, y, s, 0, 7); ctx.fill(); }
+  // focus plane
+  const M = view(cam, { W, H }); ctx.setTransform(...M);
+  if (t > T.head - 0.05) headline(t);
+  const dim = ease.cubicOut(seg(t, T.open[0], T.open[1]));
+  drawMap(t, dim * (1 - seg(t, 5.0, 5.6)));
+  earth(t);
+  delivered(t);
+  // the dot: pulse while it waits to be tapped; the tap rings it
+  const tapR = press(t, T.tap, { depth: 0.35 });
+  messageCard(t);
+  trail(t);
+  const d = dotAt(t);
+  const showDot = t < T.open[0] + 0.02 || (t >= T.fold[1] - 0.03 && t < T.land);
+  if (showDot) {
+    const wait = t < T.tap ? 1 + 0.12 * Math.sin(t * 6.5) * seg(t, 1.3, 1.6) : 1;
+    glowDot(d.x, d.y, d.r * tapR.s * wait);
+    if (t >= T.tap && t < T.tap + 0.5) { const u = seg(t, T.tap, T.tap + 0.5); ctx.strokeStyle = `rgba(244,198,79,${1 - u})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(d.x, d.y, 18 + u * 60, 0, 7); ctx.stroke(); }
+  }
+  drawHand(t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// ---------- contract ----------
+window.__meta = { dur: DUR, fps: FPS, w: W, h: H, inFrame: ['dot'] };
+window.__seek = async t => { frame(t); return true; };
+// farthest travel on screen between t0 and t1: the camera's corners, and the dot
+window.__motion = (t0, t1) => {
+  const c0 = camAt(t0), c1 = camAt(t1), cm = camAt((t0 + t1) / 2);
+  const d0 = project(view(c0, { W, H }), dotAt(t0).x, dotAt(t0).y), d1 = project(view(c1, { W, H }), dotAt(t1).x, dotAt(t1).y);
+  return Math.max(screenTravel(c0, c1, cm, { W, H }), Math.hypot(d1[0] - d0[0], d1[1] - d0[1]));
+};
+window.__events = () => [
+  { t: 0.55, kind: 'air', note: 'pull out' }, { t: T.head, kind: 'wood', note: 'headline lands' }, { t: T.tap, kind: 'glass', note: 'tap' },
+  { t: T.open[0], kind: 'air', note: 'card opens' }, ...Array.from({ length: TEXT.length }, (_, i) => ({ t: T.type[0] + (T.type[1] - T.type[0]) * i / TEXT.length, kind: 'key' })),
+  { t: T.send, kind: 'glass', note: 'send' }, { t: T.fold[0], kind: 'bubble', note: 'fold' }, { t: T.fly[0], kind: 'air', note: 'whoosh up' },
+  { t: T.land, kind: 'sub', note: 'lands on Earth' }, { t: T.word, kind: 'wood', note: 'delivered' } ];
+const fontsReady = Promise.all([new FontFace('Vazirmatn', `url(${VAZIR900})`, { weight: '900' }), new FontFace('Vazirmatn', `url(${VAZIR700})`, { weight: '700' })].map(f => f.load().then(ff => document.fonts.add(ff))));
+window.__ready = Promise.all([fontsReady, window.LOOK ? LOOK.ready : Promise.resolve()]).then(() => { frame(0); return true; });
+const q = new URLSearchParams(location.search);
+if (q.has('t')) __ready.then(() => frame(parseFloat(q.get('t'))));
+</script>
+</body>
+</html>
