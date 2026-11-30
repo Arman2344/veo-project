@@ -1,0 +1,73 @@
+<template>
+  <style>
+    @font-face { font-family: "Vazirmatn"; src: url("assets/fonts/vazirmatn-arabic-900-normal.woff2") format("woff2"); font-weight: 900; }
+    @font-face { font-family: "Vazirmatn"; src: url("assets/fonts/vazirmatn-arabic-700-normal.woff2") format("woff2"); font-weight: 700; }
+    @font-face { font-family: "Jost"; src: url("assets/fonts/jost-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+    @font-face { font-family: "Jost"; src: url("assets/fonts/jost-latin-500-normal.woff2") format("woff2"); font-weight: 500; }
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #endcard-stage { position: absolute; inset: 0; }
+    #endcard-fx { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 246, 230, 0.55), transparent); mix-blend-mode: screen; }
+    #endcard-bg {
+      position: absolute; inset: 0; background-color: #1D2052;
+      background-image:
+        radial-gradient(circle at 14% 22%, #9298D4 0 2px, transparent 3px),
+        radial-gradient(circle at 82% 12%, #FFF4E2 0 2px, transparent 3px),
+        radial-gradient(circle at 70% 40%, #9298D4 0 1.5px, transparent 2.5px),
+        radial-gradient(circle at 25% 64%, #FFC84A 0 2px, transparent 3px),
+        radial-gradient(circle at 88% 78%, #9298D4 0 2px, transparent 3px),
+        radial-gradient(circle at 10% 90%, #FFF4E2 0 1.5px, transparent 2.5px),
+        radial-gradient(circle at 55% 95%, #9298D4 0 1.5px, transparent 2.5px);
+    }
+    #endcard-moon { position: absolute; left: 505px; top: 925px; width: 70px; height: 70px; border-radius: 50%; background: #FFC84A; box-shadow: 0 0 0 18px #30367C, 0 0 0 36px #252A63; }
+    .ec-mask { position: absolute; left: 120px; right: 120px; overflow: hidden; }
+    #endcard-titlebox { top: 420px; height: 210px; }
+    #endcard-title { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-family: "Vazirmatn"; font-weight: 900; font-size: 160px; line-height: 210px; color: #FFF4E2; }
+    #endcard-subbox { top: 640px; height: 90px; }
+    #endcard-sub { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-family: "Vazirmatn"; font-weight: 700; font-size: 56px; line-height: 90px; color: #FFC84A; }
+    #endcard-list { position: absolute; left: 150px; width: 630px; top: 790px; }
+    .ec-row { position: relative; height: 84px; display: flex; align-items: center; gap: 22px; font-family: "Jost"; font-weight: 700; font-size: 46px; color: #FFF4E2; border-top: 2px solid #30367C; }
+    .ec-in { display: flex; align-items: center; gap: 22px; }
+    .ec-row i { display: block; width: 22px; height: 22px; border-radius: 50%; flex: none; }
+    .ec-row b { font-family: "Jost"; font-weight: 500; font-size: 30px; color: #9298D4; width: 40px; }
+  </style>
+  <div id="root" data-composition-id="endcard" data-width="1080" data-height="1920">
+    <div id="endcard-stage">
+    <div id="endcard-bg"></div>
+    <div id="endcard-moon" class="clip" data-start="0.3" data-duration="8.7" data-track-index="0"></div>
+    <div id="endcard-titlebox" class="ec-mask">
+      <div id="endcard-title" dir="rtl" class="clip" data-start="1.25" data-duration="7.75" data-track-index="1" data-var-text="title">شهر ماه</div>
+    </div>
+    <div id="endcard-subbox" class="ec-mask">
+      <div id="endcard-sub" dir="rtl" class="clip" data-start="1.7" data-duration="7.3" data-track-index="2" data-var-text="subtitle">یک فیلم، پنج اسکیل</div>
+    </div>
+    <div id="endcard-list">
+      <div id="endcard-r1" class="ec-row clip" data-start="2.4" data-duration="6.6" data-track-index="3"><span class="ec-in" id="endcard-r1i"><b>01</b><i style="background:#FFC84A"></i>Lemo-Opuscar</span></div>
+      <div id="endcard-r2" class="ec-row clip" data-start="2.6" data-duration="6.4" data-track-index="4"><span class="ec-in" id="endcard-r2i"><b>02</b><i style="background:#2BB3A3"></i>Collage B-roll</span></div>
+      <div id="endcard-r3" class="ec-row clip" data-start="2.8" data-duration="6.2" data-track-index="5"><span class="ec-in" id="endcard-r3i"><b>03</b><i style="background:#D97757"></i>Claude Animation Base</span></div>
+      <div id="endcard-r4" class="ec-row clip" data-start="3.0" data-duration="6.0" data-track-index="6"><span class="ec-in" id="endcard-r4i"><b>04</b><i style="background:#7c6cff"></i>OneTake</span></div>
+      <div id="endcard-r5" class="ec-row clip" data-start="3.2" data-duration="5.8" data-track-index="7"><span class="ec-in" id="endcard-r5i"><b>05</b><i style="background:#FFF4E2"></i>HyperFrames</span></div>
+    </div>
+    </div>
+    <div id="endcard-fx" data-layout-ignore></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // wipe in over the last shot (the same recipe as every other seam)
+    tl.fromTo("#endcard-stage", { clipPath: "inset(0% 0% 0% 100%)", x: 60 }, { clipPath: "inset(0% 0% 0% 0%)", x: 0, duration: 0.5, ease: "power3.inOut" }, 0);
+    tl.fromTo("#endcard-fx", { xPercent: 110 }, { xPercent: -110, duration: 0.42, ease: "power2.inOut" }, 0.06);
+    // the gold dot from the last shot arrives at the centre, then rises to become the moon above the title
+    tl.fromTo("#endcard-moon", { scale: 0 }, { scale: 1, duration: 0.5, ease: "back.out(2.2)" }, 0.3);
+    tl.fromTo("#endcard-moon", { y: 0 }, { y: -640, duration: 0.8, ease: "expo.inOut" }, 0.95);
+    // title and subtitle rise from behind their own masks
+    tl.fromTo("#endcard-title", { yPercent: 105 }, { yPercent: 0, duration: 0.7, ease: "expo.out" }, 1.25);
+    tl.fromTo("#endcard-sub", { yPercent: 105 }, { yPercent: 0, duration: 0.6, ease: "expo.out" }, 1.7);
+    // the five skills land one by one, from the right (RTL reading)
+    ["#endcard-r1", "#endcard-r2", "#endcard-r3", "#endcard-r4", "#endcard-r5"].forEach((id, i) => {
+      tl.fromTo(id, { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "none" }, 2.4 + i * 0.2);
+      tl.fromTo(id + "i", { x: 70 }, { x: 0, duration: 0.55, ease: "expo.out" }, 2.4 + i * 0.2);
+    });
+    // a slow push through the hold, so the frame is never dead
+    tl.fromTo("#endcard-bg", { scale: 1 }, { scale: 1.05, duration: 9, ease: "none" }, 0);
+    window.__timelines["endcard"] = tl;
+  </script>
+</template>

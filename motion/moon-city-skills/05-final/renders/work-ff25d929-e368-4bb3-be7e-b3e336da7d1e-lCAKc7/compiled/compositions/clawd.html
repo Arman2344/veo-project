@@ -1,0 +1,23 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #clawd-wrap { position: absolute; inset: 0; background: #000; }
+    #clawd-video { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: cover; }
+    #clawd-fx { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 246, 230, 0.55), transparent); mix-blend-mode: screen; }
+
+  </style>
+  <div id="root" data-composition-id="clawd" data-width="1080" data-height="1920">
+    <div id="clawd-wrap">
+      <video id="clawd-video" class="clip" data-start="0" data-duration="10.0" data-track-index="0" muted playsinline src="assets/video/03-clawd.mp4" data-end="10" data-has-audio="false"></video>
+    </div>
+    <div id="clawd-fx" data-layout-ignore></div>
+
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo('#clawd-wrap', { clipPath: 'inset(0% 0% 0% 100%)', x: 60, scale: 1.04 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, scale: 1, duration: 0.5, ease: 'power3.inOut' }, 0);
+    tl.fromTo('#clawd-fx', { xPercent: 110 }, { xPercent: -110, duration: 0.42, ease: 'power2.inOut' }, 0.06);
+    
+    window.__timelines['clawd'] = tl;
+  </script>
+</template>
