@@ -1,0 +1,10 @@
+node_modules/
+03-clawd-kit/out/frames/
+03-clawd-kit/out/check/
+03-clawd-kit/out/*.log
+*/stills/
+05-final/.hyperframes/
+05-final/audio/mix-raw.wav
+04-onetake/render.log
+04-onetake/_frames/
+05-final/renders/work-*/

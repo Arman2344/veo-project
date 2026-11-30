@@ -1,0 +1,1 @@
+{"dur":11.2,"ev":[{"t":0.25,"type":"pad"},{"t":2.62,"type":"blink"},{"t":2.65,"type":"servo"},{"t":2.75,"type":"blips","t1":3.25},{"t":3.35,"type":"lock"},{"t":4.3,"type":"whoosh"},{"t":6.25,"type":"lock"},{"t":7.9,"type":"whoosh"},{"t":8.8,"type":"title"},{"t":10,"type":"land"}]}
