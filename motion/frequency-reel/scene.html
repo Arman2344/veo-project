@@ -1,0 +1,1125 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Frequency Reel</title>
+<style>
+@font-face{font-family:Vaz;src:url(fonts/Vazirmatn-Light.ttf);font-weight:300}
+@font-face{font-family:Vaz;src:url(fonts/Vazirmatn-Regular.ttf);font-weight:400}
+@font-face{font-family:Vaz;src:url(fonts/Vazirmatn-Medium.ttf);font-weight:500}
+@font-face{font-family:Vaz;src:url(fonts/Vazirmatn-Bold.ttf);font-weight:700}
+@font-face{font-family:Vaz;src:url(fonts/Vazirmatn-Black.ttf);font-weight:900}
+html,body{margin:0;background:#000}
+canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// ======================================================================
+//  Frequency reel — frame-exact canvas renderer (1080x1920, 30fps)
+//  window.TL (timeline.json) is injected by render.js before load.
+// ======================================================================
+const W = 1080, H = 1920, FPS = 30;
+const C = document.getElementById('c'), M = C.getContext('2d');
+const LC = document.createElement('canvas'); LC.width = W; LC.height = H;
+const LX = LC.getContext('2d');
+let g = M;
+const TL = window.TL;
+const CH = {}; TL.chunks.forEach((c, i) => { CH[c.id] = c; c.i = i; });
+window.FRAMES = Math.ceil(TL.total * FPS);
+
+// ---------------- math ----------------
+const TAU = Math.PI * 2;
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const io = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const eo = t => 1 - Math.pow(1 - t, 3);
+const eo5 = t => 1 - Math.pow(1 - t, 5);
+const back = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const pr = (t, a, d) => clamp((t - a) / d);
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const FAD = '۰۱۲۳۴۵۶۷۸۹';
+const fa = n => String(n).replace(/\d/g, d => FAD[d]);
+const pad2 = n => (n < 10 ? '0' : '') + n;
+
+// ---------------- color ----------------
+const COL = {
+  teal: [94, 242, 214], amber: [255, 196, 107], coral: [255, 92, 120], violet: [150, 122, 255],
+  ice: [172, 192, 235], white: [255, 255, 255], gold: [255, 222, 160], sky: [110, 170, 255]
+};
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+function ramp(stops, v) {
+  for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) {
+    return mix(stops[i - 1][1], stops[i][1], (v - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]));
+  }
+  return stops[stops.length - 1][1];
+}
+const LEVEL = [[0, COL.coral], [250, COL.violet], [450, COL.teal], [650, COL.amber], [1000, COL.white]];
+const levelCol = v => ramp(LEVEL, v);
+
+// ---------------- primitives ----------------
+const GC = {};
+function sprite(c) {
+  const k = c.map(v => Math.round(v / 6) * 6).join(',');
+  if (GC[k]) return GC[k];
+  const s = document.createElement('canvas'); s.width = s.height = 256;
+  const x = s.getContext('2d');
+  const gr = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, `rgba(${k},1)`); gr.addColorStop(.1, `rgba(${k},.6)`);
+  gr.addColorStop(.3, `rgba(${k},.2)`); gr.addColorStop(.6, `rgba(${k},.05)`); gr.addColorStop(1, `rgba(${k},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
+  return GC[k] = s;
+}
+function glow(x, y, r, c, a) {
+  if (a <= .003 || r <= 0) return;
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, a);
+  g.drawImage(sprite(c), x - r, y - r, 2 * r, 2 * r); g.restore();
+}
+function orb(x, y, s, c, a = 1) {
+  if (a <= .003) return;
+  glow(x, y, s * 10, c, .5 * a); glow(x, y, s * 3.4, c, .85 * a); glow(x, y, s * 1.5, COL.white, .8 * a);
+  g.save(); g.globalAlpha = a; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, s * .5, 0, TAU); g.fill(); g.restore();
+}
+function sline(path, c, w, a, gl = 1) {
+  if (a <= .003) return;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.globalCompositeOperation = 'lighter';
+  if (gl > 0) {
+    g.strokeStyle = rgba(c, a * .09 * gl); g.lineWidth = w * 8; g.beginPath(); path(); g.stroke();
+    g.strokeStyle = rgba(c, a * .22 * gl); g.lineWidth = w * 3; g.beginPath(); path(); g.stroke();
+  }
+  g.strokeStyle = rgba(mix(c, COL.white, .3), a); g.lineWidth = w; g.beginPath(); path(); g.stroke();
+  g.restore();
+}
+function dashed(path, c, w, a, d = [8, 10], off = 0) {
+  if (a <= .003) return;
+  g.save(); g.setLineDash(d); g.lineDashOffset = off; g.lineCap = 'round'; g.strokeStyle = rgba(c, a); g.lineWidth = w;
+  g.beginPath(); path(); g.stroke(); g.restore();
+}
+function polyLen(p) { const L = [0]; for (let i = 1; i < p.length; i++) L.push(L[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); p.L = L; return p; }
+function polyPath(p, f0, f1) {
+  if (f1 === undefined) { f1 = f0; f0 = 0; }
+  if (!p.L) polyLen(p);
+  const T = p.L[p.L.length - 1], a = f0 * T, b = f1 * T; let started = false;
+  for (let i = 1; i < p.length; i++) {
+    const l0 = p.L[i - 1], l1 = p.L[i]; if (l1 < a) continue; if (l0 > b) break;
+    const d = (l1 - l0) || 1, t0 = clamp((a - l0) / d), t1 = clamp((b - l0) / d);
+    const x0 = lerp(p[i - 1][0], p[i][0], t0), y0 = lerp(p[i - 1][1], p[i][1], t0);
+    const x1 = lerp(p[i - 1][0], p[i][0], t1), y1 = lerp(p[i - 1][1], p[i][1], t1);
+    if (!started) { g.moveTo(x0, y0); started = true; } g.lineTo(x1, y1);
+  }
+}
+function polyAt(p, f) {
+  if (!p.L) polyLen(p);
+  const T = p.L[p.L.length - 1] * clamp(f);
+  for (let i = 1; i < p.length; i++) if (p.L[i] >= T) {
+    const t = (T - p.L[i - 1]) / ((p.L[i] - p.L[i - 1]) || 1);
+    return [lerp(p[i - 1][0], p[i][0], t), lerp(p[i - 1][1], p[i][1], t)];
+  }
+  return p[p.length - 1];
+}
+function smooth(pts, seg = 12) {
+  const o = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let j = 0; j < seg; j++) {
+      const t = j / seg, t2 = t * t, t3 = t2 * t;
+      o.push([0, 1].map(k => .5 * ((2 * p1[k]) + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3)));
+    }
+  }
+  o.push(pts[pts.length - 1]); return o;
+}
+const ptsPath = pts => () => pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
+function txt(s, x, y, size, c, a, o = {}) {
+  if (a <= .003) return;
+  g.save(); g.font = `${o.w || 700} ${size}px Vaz`; g.direction = 'rtl'; g.textAlign = o.align || 'center'; g.textBaseline = 'middle';
+  g.globalAlpha = Math.min(1, a);
+  if (o.glow) { g.shadowColor = rgba(o.glowC || c, o.glow); g.shadowBlur = size * .55; }
+  g.fillStyle = rgba(c, 1); g.fillText(s, x, y);
+  g.restore();
+}
+function ring(x, y, r, c, w, a, f = 1, start = -Math.PI / 2, gl = 1) {
+  if (f <= 0) return; sline(() => g.arc(x, y, r, start, start + TAU * f), c, w, a, gl);
+}
+function ticks(x, y, r, n, len, c, a, f = 1, a0 = -Math.PI / 2, span = TAU, major = 0) {
+  if (a <= .003) return;
+  g.save(); g.globalCompositeOperation = 'lighter'; g.strokeStyle = rgba(c, a); g.lineWidth = 2; g.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (i / n > f) break;
+    const an = a0 + span * i / n, L = major && i % major === 0 ? len * 2 : len;
+    g.moveTo(x + Math.cos(an) * r, y + Math.sin(an) * r); g.lineTo(x + Math.cos(an) * (r + L), y + Math.sin(an) * (r + L));
+  }
+  g.stroke(); g.restore();
+}
+function sparkle(x, y, s, c, a, rot = 0) {
+  if (a <= .003) return;
+  glow(x, y, s * 6, c, .5 * a); glow(x, y, s * 2, COL.white, .6 * a);
+  g.save(); g.translate(x, y); g.rotate(rot); g.globalAlpha = a; g.fillStyle = rgba(mix(c, COL.white, .6), 1);
+  g.beginPath();
+  for (let i = 0; i < 8; i++) { const r = i % 2 ? s * .22 : s * 1.3, an = i * Math.PI / 4; g.lineTo(Math.cos(an) * r, Math.sin(an) * r); }
+  g.closePath(); g.fill(); g.restore();
+}
+function check(x, y, s, c, a, f) {
+  if (f <= 0) return;
+  const p = polyLen([[x - s, y], [x - s * .3, y + s * .7], [x + s, y - s * .7]]);
+  sline(() => polyPath(p, 0, f), c, 4, a);
+}
+function cross(x, y, s, c, a, f) {
+  const k1 = clamp(f * 2), k2 = clamp(f * 2 - 1);
+  if (k1 > 0) sline(() => { g.moveTo(x - s, y - s); g.lineTo(lerp(x - s, x + s, k1), lerp(y - s, y + s, k1)); }, c, 5, a);
+  if (k2 > 0) sline(() => { g.moveTo(x + s, y - s); g.lineTo(lerp(x + s, x - s, k2), lerp(y - s, y + s, k2)); }, c, 5, a);
+}
+function rrect(x, y, w, h, r) {
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function rose(cx, cy, R, k, amp, ph, n = 220) {
+  const pts = [];
+  for (let j = 0; j <= n; j++) { const th = j / n * TAU, r = R * (1 + amp * Math.sin(k * th + ph)); pts.push([cx + r * Math.cos(th), cy + r * Math.sin(th)]); }
+  return pts;
+}
+
+// ---------------- human figure ----------------
+const CORE = [540, 1100], HEAD = [540, 700];
+const FIG = (() => {
+  const R = 128;
+  const body = [[188, 1430], [192, 1270], [208, 1140], [252, 1055], [330, 1006], [420, 984], [470, 960], [486, 915], [487, 860], [486, 816]];
+  const L = smooth(body, 10);
+  for (let k = 1; k <= 40; k++) { const a = (115 + k * (155 / 40)) * Math.PI / 180; L.push([HEAD[0] + R * Math.cos(a), HEAD[1] + R * Math.sin(a)]); }
+  const Rr = L.map(p => [1080 - p[0], p[1]]);
+  const closed = L.concat(Rr.slice().reverse());
+  return { L: polyLen(L), R: polyLen(Rr), closed };
+})();
+function figure(a, f = 1, fill = 0, c = COL.ice) {
+  if (a <= .003) return;
+  if (fill > 0) {
+    g.save(); g.beginPath(); FIG.closed.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.clip();
+    const gr = g.createRadialGradient(CORE[0], CORE[1], 0, CORE[0], CORE[1], 120 + 650 * fill);
+    gr.addColorStop(0, rgba(COL.amber, .42 * a * Math.min(1, fill * 1.6)));
+    gr.addColorStop(.45, rgba(COL.amber, .14 * a * fill)); gr.addColorStop(1, rgba(COL.amber, 0));
+    g.fillStyle = gr; g.fillRect(0, 300, W, 1200); g.restore();
+  }
+  // vertical fade toward the bottom of the torso
+  for (const side of [FIG.L, FIG.R]) {
+    g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.globalCompositeOperation = 'lighter';
+    const gr = g.createLinearGradient(0, 1430, 0, 1150);
+    gr.addColorStop(0, rgba(c, 0)); gr.addColorStop(1, rgba(mix(c, COL.white, .25), a * .95));
+    const gw = g.createLinearGradient(0, 1430, 0, 1150);
+    gw.addColorStop(0, rgba(c, 0)); gw.addColorStop(1, rgba(c, a * .18));
+    g.strokeStyle = gw; g.lineWidth = 12; g.beginPath(); polyPath(side, 0, f); g.stroke();
+    g.strokeStyle = gr; g.lineWidth = 3.2; g.beginPath(); polyPath(side, 0, f); g.stroke();
+    g.restore();
+  }
+}
+
+// ---------------- step title card ----------------
+const ORD = ['', 'اول', 'دوم', 'سوم', 'چهارم', 'پنجم'];
+function stepTitle(n, t, tEnd) {
+  const a = eo(pr(t, 0, .35)) * (1 - pr(t, tEnd - .25, .45));
+  if (a <= .003) return;
+  const s = lerp(1.3, 1, eo5(pr(t, 0, .8))) * lerp(1, .82, io(pr(t, tEnd - .25, .45)));
+  g.save(); g.translate(540, 900); g.scale(s, s);
+  glow(0, 0, 520, COL.amber, .22 * a);
+  ring(0, 0, 250, COL.amber, 2.5, .85 * a, eo(pr(t, .05, 1)));
+  ticks(0, 0, 268, 60, 8, COL.amber, .35 * a, eo(pr(t, .15, 1)), -Math.PI / 2, TAU, 5);
+  // orbiting marker
+  const an = -Math.PI / 2 + TAU * eo(pr(t, .05, 1)) + t * .6;
+  orb(Math.cos(an) * 250, Math.sin(an) * 250, 5, COL.amber, a);
+  g.font = '900 300px Vaz'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
+  const gr = g.createLinearGradient(0, -150, 0, 150); gr.addColorStop(0, '#fff'); gr.addColorStop(1, rgba(COL.amber, 1));
+  g.globalAlpha = a; g.shadowColor = rgba(COL.amber, .8); g.shadowBlur = 60; g.fillStyle = gr; g.fillText(fa(n), 0, 18);
+  g.shadowBlur = 0;
+  g.restore();
+  txt('قدم ' + ORD[n], 540, 900 + 330 * s, 46, COL.amber, a * eo(pr(t, .25, .5)), { w: 700, glow: .5 });
+}
+
+// ---------------- scene registry ----------------
+const SCN = {}; TL.scenes.forEach(s => SCN[s.name] = s);
+let S = null; // current scene helper
+function mkS(s) {
+  return {
+    s: id => CH[id].start - s.start, e: id => CH[id].end - s.start, d: s.end - s.start, start: s.start
+  };
+}
+
+const SCENES = {
+  // ------------------------------------------------------------- 1. hook
+  hook(t) {
+    const cx = 540, cy = 880, p = eo(pr(t, .1, 1.4));
+    const c2 = S.s('c02'), reach = io(pr(t, c2 + 1.7, 1.4));
+    for (let i = 0; i < 5; i++) {
+      const ph = (t * .5 + i / 5) % 1;
+      ring(cx, cy, 70 + ph * 560, COL.teal, 1.4, (1 - ph) * .28 * p, 1, 0, .4);
+    }
+    for (let L = 0; L < 4; L++) {
+      const k = [3, 5, 6, 8][L], R = (100 + L * 58) * p * (1 + reach * (.55 - L * .06));
+      const amp = .1 + .05 * Math.sin(t * .8 + L);
+      const c = mix(COL.teal, COL.amber, reach * (.4 + L * .2));
+      sline(ptsPath(rose(cx, cy, R, k, amp, t * (1.1 + L * .3) * (L % 2 ? 1 : -1))), c, 2, (.8 - L * .13) * p);
+    }
+    orb(cx, cy, 14 + 3 * Math.sin(t * 3), mix(COL.teal, COL.amber, reach), p);
+    const rr = eo(pr(t, c2 - .3, 1.3));
+    if (rr > 0) {
+      const R = 430, col = mix(COL.ice, COL.amber, reach);
+      ring(cx, cy, R, col, 2.4, .85, rr, -Math.PI / 2, .6 + reach);
+      ticks(cx, cy, R + 10, 72, 10, col, .4, rr, -Math.PI / 2, TAU, 6);
+      const an = -Math.PI / 3, lx = cx + R * Math.cos(an), ly = cy + R * Math.sin(an);
+      orb(lx, ly, 6, col, rr);
+      txt('واقعیت', lx + 26, ly - 34, 36, col, rr, { align: 'left', w: 700, glow: .4 * reach });
+      const fl = pr(t, c2 + 2.9, 1.2);
+      if (fl > 0 && fl < 1) ring(cx, cy, R + fl * 90, COL.amber, 3, (1 - fl) * .8);
+    }
+  },
+  // ------------------------------------------------------------- 2/3. pleading
+  plead(t) { plea(t, 99, 0, -1); },
+  wall(t) {
+    const off = S.start - SCN.plead.start;
+    plea(t + off, off, pr(t, .2, 1.6), CH.c04.start - SCN.plead.start + 1.7);
+  },
+  // ------------------------------------------------------------- 4. tuning
+  tune(t) {
+    const cx = 540, cy = 1000, R = 330;
+    for (let i = 0; i < 32; i++) {
+      const k = eo(pr(t, 0, 1.6)), x = 190 + i * 22.5, y = 520 - k * (60 + hash(i) * 260);
+      const a = (1 - pr(t, 0, 1.4)) * .7, r = hash(i + 3) * TAU + k * 3;
+      sline(() => { g.moveTo(x - 9 * Math.cos(r), y - 9 * Math.sin(r)); g.lineTo(x + 9 * Math.cos(r), y + 9 * Math.sin(r)); }, COL.ice, 2, a, .5);
+    }
+    const da = eo(pr(t, .2, 1.1));
+    sline(() => g.arc(cx, cy, R, Math.PI, Math.PI + Math.PI * da), COL.ice, 2, .55, .5);
+    ticks(cx, cy, R + 12, 100, 10, COL.ice, .35, da, Math.PI, Math.PI, 10);
+    for (let v = 0; v <= 1000; v += 200) {
+      if (v / 1000 > da) break;
+      const an = Math.PI + Math.PI * v / 1000;
+      txt(fa(v), cx + Math.cos(an) * (R + 62), cy + Math.sin(an) * (R + 62), 26, COL.ice, .55, { w: 500 });
+    }
+    const lock = S.s('c05') + 1.5, m = io(pr(t, lock, 1.6));
+    const noisy = 130 + 70 * Math.sin(t * 6.3) + 45 * Math.sin(t * 14.1) + 25 * Math.sin(t * 23);
+    const v = lerp(noisy, 600, m), an = Math.PI + Math.PI * v / 1000;
+    const nc = mix(COL.coral, COL.teal, m);
+    // value band
+    g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+    for (let i = 0; i < 40; i++) {
+      const v0 = v * i / 40, v1 = v * (i + 1) / 40;
+      g.strokeStyle = rgba(levelCol(v1), .55 * da); g.lineWidth = 7;
+      g.beginPath(); g.arc(cx, cy, R - 30, Math.PI + Math.PI * v0 / 1000, Math.PI + Math.PI * v1 / 1000 + .002); g.stroke();
+    }
+    g.restore();
+    sline(() => { g.moveTo(cx, cy); g.lineTo(cx + Math.cos(an) * (R - 55), cy + Math.sin(an) * (R - 55)); }, nc, 3, da);
+    orb(cx + Math.cos(an) * (R - 30), cy + Math.sin(an) * (R - 30), 5, nc, da);
+    const fl = pr(t, lock + 1.5, .9);
+    if (fl > 0 && fl < 1) ring(cx + Math.cos(an) * (R - 30), cy + Math.sin(an) * (R - 30), 10 + fl * 70, COL.teal, 2.5, 1 - fl);
+    txt(fa(Math.round(v)), cx, cy + 135, 92, mix(COL.white, nc, .35), da, { w: 900, glow: .35 * m, glowC: COL.teal });
+    txt('فرکانس', cx, cy + 205, 30, COL.ice, .6 * da, { w: 500 });
+    // the wave on the base line, built from the centre outward
+    const c6 = S.s('c06'), build = io(pr(t, c6 + .2, 2.2)), amp = lerp(26, 72, build);
+    const pts = [], span = lerp(380, 430, build);
+    for (let x = cx - span; x <= cx + span; x += 5) {
+      const u = (x - cx) / span, env = Math.exp(-u * u * 2.2);
+      const nz = (Math.sin(x * .09 + t * 23) * Math.sin(x * .021 + t * 9) * 1.1 + (hash(Math.floor(x / 5) + Math.floor(t * 30) * 17) - .5) * .9);
+      const sn = Math.sin((x - cx) * .032 - t * 5);
+      pts.push([x, cy + env * amp * lerp(nz, sn, m)]);
+    }
+    sline(ptsPath(pts), nc, 2.6, .9 * da);
+    orb(cx, cy, 13 + 4 * build, nc, da);
+  },
+  // ------------------------------------------------------------- 5. spark
+  spark(t) {
+    const cx = 540, cy = 880;
+    for (let i = 0; i < 70; i++) {
+      const a0 = hash(i) * TAU, r0 = 220 + hash(i + 1) * 520, k = eo(pr(t, hash(i + 2) * .5, 1.7));
+      const r = r0 * (1 - k), an = a0 + k * 2.6, x = cx + Math.cos(an) * r, y = cy + Math.sin(an) * r;
+      const rb = r0 * (1 - eo(pr(t - .07, hash(i + 2) * .5, 1.7))), anb = a0 + eo(pr(t - .07, hash(i + 2) * .5, 1.7)) * 2.6;
+      const c = hash(i + 4) > .5 ? COL.teal : COL.violet, a = (1 - k * k) * .9;
+      sline(() => { g.moveTo(cx + Math.cos(anb) * rb, cy + Math.sin(anb) * rb); g.lineTo(x, y); }, c, 2, a, .5);
+      glow(x, y, 12, c, a * .6);
+    }
+    const ch = pr(t, .3, 1.9);
+    orb(cx, cy, 4 + 16 * ch * ch, mix(COL.teal, COL.white, ch), Math.max(.2, ch));
+    const f = pr(t, 2.15, .7);
+    if (f > 0 && f < 1) { ring(cx, cy, 30 + f * 760, COL.white, 3, (1 - f) * .9); glow(cx, cy, 900, COL.white, (1 - f) * .45); }
+    const vl = eo(pr(t, 2.2, .7));
+    if (vl > 0) sline(() => { g.moveTo(cx, cy - 500 * vl); g.lineTo(cx, cy + 500 * vl); }, COL.ice, 2, .7);
+  },
+  // ------------------------------------------------------------- 6. Hawkins
+  hawkins(t) {
+    const bx = lerp(540, 780, io(pr(t, .1, 1.1)));
+    const c9 = S.s('c09'), fv = 1000 * io(pr(t, c9 + .5, 2.8));
+    scaleBar(bx, eo(pr(t, .4, 1.6)), fv, 1);
+    const ya = eo(pr(t, .3, .8)), yr = Math.round(lerp(1900, 1995, eo5(pr(t, .3, 1.8))));
+    txt(fa(yr), 330, 640, 140, COL.white, ya, { w: 900, glow: .5, glowC: COL.amber });
+    sline(() => { g.moveTo(330 - 150 * eo(pr(t, .9, .8)), 728); g.lineTo(330 + 150 * eo(pr(t, .9, .8)), 728); }, COL.amber, 2, .8 * ya);
+    txt('دکتر دیوید هاوکینز', 330, 785, 42, COL.ice, eo(pr(t, 1.3, .6)), { w: 700 });
+    txt('نقشه‌ی سطوح احساس', 330, 842, 29, COL.ice, .6 * eo(pr(t, 1.7, .6)), { w: 400 });
+    txt('۰ تا ۱۰۰۰', 330, 920, 44, COL.amber, eo(pr(t, c9 + 1.2, .6)), { w: 900, glow: .4 });
+  },
+  // ------------------------------------------------------------- 7. fear vs peace
+  scale(t) {
+    const bx = 780, yv = v => 1380 - v;
+    scaleBar(bx, 1, 1000, .35);
+    const c11 = S.s('c11'), k = io(pr(t, c11 + .5, 1.7)), v = lerp(100, 600, k);
+    const a = eo(pr(t, 0, .5)), shake = (1 - k) * 8;
+    const x = bx + (hash(Math.floor(t * 30)) - .5) * shake, y = yv(v) + (hash(Math.floor(t * 30) + 9) - .5) * shake;
+    const col = mix(COL.coral, COL.amber, k);
+    // jagged fear ring
+    if (k < 1) {
+      const pts = [];
+      for (let j = 0; j <= 48; j++) { const an = j / 48 * TAU, r = 46 + (hash(j + Math.floor(t * 18) * 49) - .5) * 26; pts.push([x + Math.cos(an) * r, y + Math.sin(an) * r]); }
+      sline(ptsPath(pts), COL.coral, 2, (1 - k) * .8 * a);
+    }
+    glow(x, y, 260 * k + 40, COL.amber, .35 * k * (0.8 + .2 * Math.sin(t * 2)));
+    for (let i = 0; i < 3; i++) { const ph = (t * .35 + i / 3) % 1; ring(x, y, 40 + ph * 200 * k, COL.amber, 1.5, (1 - ph) * .5 * k, 1, 0, .4); }
+    orb(x, y, 12 + 8 * k, col, a);
+    const ra = a;
+    txt(fa(Math.round(v / 10) * 10), 340, y - 10, 120, mix(COL.white, col, .5), ra, { w: 900, glow: .5, glowC: col });
+    txt('ترس', 340, y + 85, 46, COL.coral, ra * (1 - pr(k, .35, .3)), { w: 700 });
+    txt('آرامشِ عمیق', 340, y + 85, 46, COL.amber, ra * pr(k, .55, .3), { w: 700, glow: .4 });
+    const dl = eo(pr(t, c11 + 2.2, .8));
+    if (dl > 0) dashed(() => { g.moveTo(bx - 20, yv(600)); g.lineTo(bx - 20 - 620 * dl, yv(600)); }, COL.amber, 2, .5 * dl, [6, 10], -t * 30);
+  },
+  // ------------------------------------------------------------- 8. life re-arranges
+  align(t) {
+    const m = io(pr(t, 0, 1.2)), sx = lerp(780, 540, m), sy = lerp(780, 860, m);
+    const c13 = S.s('c13');
+    const rot = t * .12;
+    // rays
+    g.save(); g.globalCompositeOperation = 'lighter'; g.strokeStyle = rgba(COL.amber, .18); g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i < 36; i++) { const an = i / 36 * TAU + rot; g.moveTo(sx + Math.cos(an) * 70, sy + Math.sin(an) * 70); g.lineTo(sx + Math.cos(an) * (105 + 20 * (i % 2)), sy + Math.sin(an) * (105 + 20 * (i % 2))); }
+    g.stroke(); g.restore();
+    glow(sx, sy, 380, COL.amber, .35);
+    orb(sx, sy, 22, COL.amber, 1);
+    txt('۶۰۰', sx, sy + 160, 34, COL.amber, eo(pr(t, .6, .6)) * (1 - pr(t, c13 + .4, .6)), { w: 900 });
+    const RINGS = [[170, 8], [285, 16], [400, 24]];
+    const PAL = [COL.teal, COL.violet, COL.coral, COL.ice, COL.sky];
+    const pos = []; let idx = 0;
+    const rv = eo(pr(t, c13 + 1.8, 1.2));
+    RINGS.forEach(([R], ri) => ring(sx, sy, R, COL.amber, 1.2, .35 * rv, rv, -Math.PI / 2, .4));
+    RINGS.forEach(([R, n], ri) => {
+      for (let j = 0; j < n; j++, idx++) {
+        const i = idx, k = io(pr(t, c13 + .3 + hash(i + 5) * 1.1, 1.4));
+        const an = j / n * TAU + rot * (ri % 2 ? -1 : 1) + ri * .2;
+        const tx = sx + Math.cos(an) * R, ty = sy + Math.sin(an) * R;
+        const rx = 90 + hash(i) * 900 + Math.sin(t * (.7 + hash(i + 2)) + i) * 40;
+        const ry = 330 + hash(i + 1) * 1100 + Math.cos(t * (.6 + hash(i + 3)) + i) * 40;
+        const x = lerp(rx, tx, k), y = lerp(ry, ty, k);
+        pos.push([x, y, ri, k]);
+        const c = mix(PAL[i % PAL.length], ri === 0 ? COL.white : COL.amber, k * .8);
+        const s = 7 + 3 * (ri === 0);
+        g.save(); g.translate(x, y); g.rotate((1 - k) * (t * (hash(i + 8) - .5) * 4) + an * k);
+        g.globalAlpha = .65 + .35 * k; g.fillStyle = rgba(c, 1); g.strokeStyle = rgba(c, 1); g.lineWidth = 2.5;
+        g.beginPath();
+        if (i % 3 === 0) g.arc(0, 0, s, 0, TAU);
+        else if (i % 3 === 1) g.rect(-s, -s, 2 * s, 2 * s);
+        else { g.moveTo(0, -s * 1.2); g.lineTo(s * 1.1, s * .8); g.lineTo(-s * 1.1, s * .8); g.closePath(); }
+        i % 2 ? g.stroke() : g.fill();
+        g.restore();
+        glow(x, y, 26, c, .35 + .25 * k);
+      }
+    });
+    // mandala links
+    const lk = eo(pr(t, c13 + 2.0, 1.4));
+    if (lk > 0) {
+      g.save(); g.globalCompositeOperation = 'lighter'; g.strokeStyle = rgba(COL.amber, .28 * lk); g.lineWidth = 1.5; g.beginPath();
+      // ring 1 -> ring 2 spokes (each inner to 2 outer), ring 2 -> ring 3
+      for (let j = 0; j < 8; j++) { const a = pos[j]; for (const o of [2 * j, 2 * j + 1]) { const b = pos[8 + o]; g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } }
+      for (let j = 0; j < 16; j++) { const a = pos[8 + j]; for (const o of [(j * 1.5 | 0), (j * 1.5 + 1 | 0), (j * 1.5 + 2 | 0) % 24]) { const b = pos[24 + o]; g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } }
+      for (let j = 0; j < 8; j++) { const a = pos[j], b = pos[(j + 3) % 8]; g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }
+      g.stroke(); g.restore();
+    }
+  },
+  // ------------------------------------------------------------- 9. step 1 — certainty
+  step1(t) {
+    const t0 = S.s('c14'), tEnd = S.s('c15');
+    stepTitle(1, t - t0, tEnd - t0);
+    const fA = pr(t, tEnd - .3, .6), f = io(pr(t, tEnd - .2, 1.9));
+    const c15 = S.s('c15'), c16 = S.s('c16'), c17 = S.s('c17');
+    const ig = eo(pr(t, c15 + 1.1, 1)), bloom = eo(pr(t, c17 + .2, 1.8));
+    figure(fA, f, bloom * .9 + ig * .15);
+    for (let i = 0; i < 3; i++) { const ph = (t * .6 + i / 3) % 1; ring(CORE[0], CORE[1], 20 + ph * 160, COL.amber, 1.4, (1 - ph) * .45 * ig, 1, 0, .4); }
+    if (bloom > 0) {
+      g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; g.lineWidth = 2.5;
+      for (let i = 0; i < 40; i++) {
+        const an = i / 40 * TAU + t * .15, L = (120 + 160 * hash(i)) * bloom;
+        g.strokeStyle = rgba(COL.amber, .22 * bloom);
+        g.beginPath(); g.moveTo(CORE[0] + Math.cos(an) * 46, CORE[1] + Math.sin(an) * 46); g.lineTo(CORE[0] + Math.cos(an) * (46 + L), CORE[1] + Math.sin(an) * (46 + L)); g.stroke();
+      }
+      g.restore();
+    }
+    orb(CORE[0], CORE[1], 7 + 7 * ig + 6 * bloom, COL.amber, ig);
+    leader(CORE, [760, 1010], [850, 1010], 'یقین', COL.amber, eo(pr(t, c15 + 1.5, .7)), 36 + 10 * bloom);
+    // weak satellites: hope / wishing
+    const sa = eo(pr(t, c16 - .2, .7)) * (1 - .8 * pr(t, c16 + 2.6, .9));
+    const fl = .55 + .45 * hash(Math.floor(t * 14));
+    [[290, 450, 'امید', COL.violet], [800, 410, 'دل‌خواستن', COL.sky]].forEach(([x, y, s, c], i) => {
+      const fx = x + Math.sin(t * 1.3 + i) * 10, fy = y + Math.cos(t * 1.1 + i) * 8;
+      dashed(() => { g.moveTo(fx, fy); g.lineTo(i ? 615 : 465, 650); }, c, 1.5, .4 * sa, [4, 8], t * 20);
+      orb(fx, fy, 5, c, sa * (i ? 1 - fl * .5 : fl));
+      txt(s, fx, fy - 46, 32, c, sa * .85, { w: 500 });
+    });
+  },
+  // ------------------------------------------------------------- 10. step 2 — anchor
+  step2(t) {
+    const tEnd = S.s('c19'), fA = pr(t, tEnd - .35, .6);
+    stepTitle(2, t - S.s('c18'), tEnd - S.s('c18'));
+    const c19 = S.s('c19'), c20 = S.s('c20'), c21 = S.s('c21');
+    figure(lerp(.12, 1, fA), 1, .45 * fA + .2);
+    orb(CORE[0], CORE[1], 13, COL.amber, lerp(.3, 1, fA));
+    // lock
+    const lr = eo(pr(t, c19 + .1, .6)), drop = lerp(70, 0, back(pr(t, c19 + .5, .45))), click = pr(t, c19 + .95, .7);
+    if (lr > 0) {
+      ring(CORE[0], CORE[1], 84, COL.amber, 3, .9, lr);
+      const sy = CORE[1] - 84 - drop;
+      sline(() => { g.moveTo(CORE[0] - 44, sy + 30); g.lineTo(CORE[0] - 44, sy); g.arc(CORE[0], sy, 44, Math.PI, TAU); g.lineTo(CORE[0] + 44, sy + 30); }, COL.amber, 3.5, lr);
+      if (click > 0 && click < 1) { ring(CORE[0], CORE[1], 84 + click * 90, COL.white, 3, 1 - click); glow(CORE[0], CORE[1], 300, COL.amber, (1 - click) * .6); }
+    }
+    // assurance waves
+    const wa = eo(pr(t, c20, .6));
+    for (let i = 0; i < 4; i++) { const ph = (t * .8 + i / 4) % 1; ring(CORE[0], CORE[1], 90 + ph * 260, COL.amber, 1.6, (1 - ph) * .55 * wa, 1, 0, .5); }
+    leader(CORE, [760, 1010], [850, 1010], 'اطمینان', COL.amber, eo(pr(t, c20 + .5, .6)) * (1 - pr(t, c21 + .3, .5)), 36);
+    // fingers
+    const fk = io(pr(t, c21 + .5, .8)), fa_ = eo(pr(t, c21, .5));
+    const th = [lerp(838, 872, fk), lerp(1385, 1330, fk)], ix = [lerp(935, 892, fk), lerp(1275, 1316, fk)];
+    for (const p of [th, ix]) { ring(p[0], p[1], 22, COL.ice, 2.5, fa_); glow(p[0], p[1], 50, COL.ice, .3 * fa_); }
+    txt('فشار', 905, 1420, 30, COL.teal, eo(pr(t, c21 + 1.3, .4)) * (1 - pr(t, c21 + 3.2, .6)), { w: 700 });
+    const tc = pr(t, c21 + 1.3, .6);
+    if (tc > 0 && tc < 1) {
+      const cx = (th[0] + ix[0]) / 2, cy = (th[1] + ix[1]) / 2;
+      for (let i = 0; i < 10; i++) { const an = i / 10 * TAU; sline(() => { g.moveTo(cx + Math.cos(an) * (20 + 40 * tc), cy + Math.sin(an) * (20 + 40 * tc)); g.lineTo(cx + Math.cos(an) * (30 + 70 * tc), cy + Math.sin(an) * (30 + 70 * tc)); }, COL.teal, 2.5, 1 - tc); }
+      glow(cx, cy, 160, COL.teal, (1 - tc) * .7);
+    }
+    const PATH = polyLen(smooth([[882, 1322], [850, 1200], [790, 1080], [690, 1010], [570, 975], [540, 880], [540, 730]], 10));
+    dashed(ptsPath(PATH), COL.teal, 2, .3 * fa_, [3, 9]);
+    const pf = io(pr(t, c21 + 1.45, 1.15));
+    if (pf > 0 && pf < 1) {
+      sline(() => polyPath(PATH, Math.max(0, pf - .2), pf), COL.teal, 4, 1);
+      const p = polyAt(PATH, pf); orb(p[0], p[1], 7, COL.teal, 1);
+    }
+    const hr = eo(pr(t, c21 + 2.5, .8));
+    if (hr > 0) {
+      glow(HEAD[0], HEAD[1], 220, COL.teal, .35 * hr);
+      ring(HEAD[0], HEAD[1], 155, COL.teal, 2, .8, hr);
+      check(745, 560, 18, COL.teal, 1, eo(pr(t, c21 + 2.9, .5)));
+      txt('ثبت شد', 795, 562, 32, COL.teal, eo(pr(t, c21 + 3, .5)), { align: 'left', w: 700 });
+    }
+  },
+  // ------------------------------------------------------------- 11. step 3 — hold 17s
+  step3(t) {
+    const tEnd = S.s('c23'), fA = pr(t, tEnd - .35, .6);
+    stepTitle(3, t - S.s('c22'), tEnd - S.s('c22'));
+    figure(lerp(.12, 1, fA), 1, .5 * fA + .2);
+    orb(CORE[0], CORE[1], 13 + 2 * Math.sin(t * 2.2), COL.amber, lerp(.3, 1, fA));
+    const cx = 540, cy = 950, R = 500;
+    const ra = eo(pr(t, tEnd - .1, .8));
+    const cnt = 17 * clamp((t - (S.s('c23') + .3)) / (S.e('c24') - S.s('c23') + .1));
+    for (let i = 0; i < 17; i++) {
+      const a0 = -Math.PI / 2 + i / 17 * TAU + .03, a1 = -Math.PI / 2 + (i + 1) / 17 * TAU - .03;
+      const lit = clamp(cnt - i);
+      sline(() => g.arc(cx, cy, R, a0, a1), COL.ice, 3, .18 * ra, 0);
+      if (lit > 0) sline(() => g.arc(cx, cy, R, a0, lerp(a0, a1, lit)), COL.amber, 4, ra);
+    }
+    const ha = -Math.PI / 2 + cnt / 17 * TAU;
+    if (cnt > 0) orb(cx + Math.cos(ha) * R, cy + Math.sin(ha) * R, 7, COL.amber, ra);
+    const done = pr(cnt, 16.99, .01) * pr(t, S.e('c24') + .1, .9);
+    if (done > 0 && done < 1) { ring(cx, cy, R + done * 60, COL.amber, 3, 1 - done); }
+    txt(fa(pad2(Math.floor(cnt))), 540, 300, 104, COL.amber, ra, { w: 900, glow: .5 });
+    txt('ثانیه', 540, 380, 30, COL.ice, .7 * ra, { w: 500 });
+    // distractions deflected by the focus ring
+    for (let i = 0; i < 34; i++) {
+      const t0 = tEnd + i * .22 + hash(i) * .2, age = t - t0;
+      if (age < 0 || age > 2.2) continue;
+      const an = hash(i + 1) * TAU, r0 = 980, sp = 330 + hash(i + 2) * 200;
+      let r = r0 - sp * age, a = .8, dev = 0;
+      if (r < R + 26) { const b = (R + 26 - r) / sp; r = R + 26 + b * sp * .6; dev = b * 2.2 * (hash(i + 3) > .5 ? 1 : -1); a = Math.max(0, .8 - b * 1.4); if (b < .2) glow(cx + Math.cos(an) * (R + 26), cy + Math.sin(an) * (R + 26), 50, COL.ice, (.2 - b) * 3); }
+      const x = cx + Math.cos(an + dev) * r, y = cy + Math.sin(an + dev) * r;
+      g.save(); g.globalAlpha = a * ra; g.fillStyle = rgba(COL.ice, .8); g.translate(x, y); g.rotate(age * 3 + i);
+      g.fillRect(-5, -5, 10, 10); g.restore();
+    }
+  },
+  // ------------------------------------------------------------- 12. step 4 — speak it as done
+  step4(t) {
+    const tEnd = S.s('c26'), fA = pr(t, tEnd - .35, .6);
+    stepTitle(4, t - S.s('c25'), tEnd - S.s('c25'));
+    const c26 = S.s('c26'), c27 = S.s('c27'), c28 = S.s('c28');
+    const arrive = io(pr(t, c28 + .4, 1.5));
+    figure(lerp(.12, 1, fA), 1, .5 * fA + .2 + .4 * pr(arrive, .95, .05));
+    orb(CORE[0], CORE[1], 13 + 6 * pr(arrive, .95, .05), COL.amber, lerp(.3, 1, fA));
+    const mouth = [540, 790], star0 = [840, 400];
+    const far = eo(pr(t, c27, .8)) * (1 - pr(t, c28 + .1, .4));
+    const st = [star0[0] + 40 * far, star0[1] - 30 * far];
+    // speech arcs
+    const sa = eo(pr(t, c26 + .3, .5)) * (1 - pr(t, c27 - .2, .5));
+    const dir = Math.atan2(st[1] - mouth[1], st[0] - mouth[0]);
+    for (let j = 0; j < 4; j++) { const ph = (t * 1.1 + j / 4) % 1; sline(() => g.arc(mouth[0], mouth[1], 40 + ph * 260, dir - .35, dir + .35), COL.gold, 2.2, (1 - ph) * sa); }
+    for (let i = 0; i < 16; i++) {
+      const ph = (t * .5 + hash(i)) % 1, d = Math.hypot(st[0] - mouth[0], st[1] - mouth[1]) * ph, off = Math.sin(ph * 6 + i) * 30 * (1 - ph);
+      glow(mouth[0] + Math.cos(dir) * d - Math.sin(dir) * off, mouth[1] + Math.sin(dir) * d + Math.cos(dir) * off, 14, COL.gold, .8 * sa * (1 - ph));
+    }
+    // star (the wish)
+    const sv = eo(pr(t, c26 + .9, .8));
+    const bez = u => { const cx = 900, cy = 900; return [lerp(lerp(st[0], cx, u), lerp(cx, CORE[0], u), u), lerp(lerp(st[1], cy, u), lerp(cy, CORE[1], u), u)]; };
+    const sp = bez(arrive);
+    if (arrive < 1) {
+      sparkle(sp[0], sp[1], 26, COL.gold, sv * (1 - .55 * far), t * .5);
+      txt('خواسته', st[0], st[1] + 64, 32, COL.gold, sv * (1 - arrive * 3) * (1 - .4 * far), { w: 700 });
+    }
+    if (arrive > 0 && arrive < 1) { const tr = []; for (let u = Math.max(0, arrive - .25); u <= arrive; u += .02) tr.push(bez(u)); sline(ptsPath(tr), COL.gold, 3, .9); }
+    // lack: dashed gap + cross
+    if (far > 0) {
+      dashed(() => { g.moveTo(CORE[0], CORE[1]); g.lineTo(st[0], st[1]); }, COL.coral, 2, .55 * far, [6, 12], t * 25);
+      const mx = (CORE[0] + st[0]) / 2, my = (CORE[1] + st[1]) / 2;
+      cross(mx, my, 20, COL.coral, far, eo(pr(t, c27 + .4, .5)));
+      txt('نداشتن', mx + 40, my + 10, 32, COL.coral, far * eo(pr(t, c27 + .6, .5)), { align: 'left', w: 700 });
+    }
+    const burst = pr(t, c28 + 1.9, 1.2);
+    if (burst > 0 && burst < 1) { ring(CORE[0], CORE[1], 40 + burst * 320, COL.gold, 3, 1 - burst); glow(CORE[0], CORE[1], 500, COL.amber, (1 - burst) * .5); }
+    const ok = eo(pr(t, c28 + 2.1, .6));
+    check(790, 1010, 20, COL.teal, ok, ok);
+    txt('رسیده', 830, 1012, 34, COL.teal, ok, { align: 'left', w: 700 });
+  },
+  // ------------------------------------------------------------- 13. step 5 — release
+  step5(t) {
+    const tEnd = S.s('c30'), fA = pr(t, tEnd - .35, .6);
+    stepTitle(5, t - S.s('c29'), tEnd - S.s('c29'));
+    const c30 = S.s('c30'), c31 = S.s('c31'), c32 = S.s('c32');
+    figure(lerp(.12, 1, fA), 1, .55 * fA + .2);
+    orb(CORE[0], CORE[1], 12, COL.amber, lerp(.3, 1, fA));
+    const rise = io(pr(t, c30 + .3, 2.4));
+    const launch = pr(t, c31 + .15, 1.0);
+    const oy = lerp(CORE[1], 380, rise) - 2200 * launch * launch;
+    const ox = 540 + Math.sin(rise * Math.PI) * 60;
+    const brk = pr(t, c30 + 2.0, .6);
+    if (rise > 0 && brk < 1) {
+      sline(() => { g.moveTo(CORE[0], CORE[1]); g.lineTo(lerp(CORE[0], ox, 1 - brk * .5), lerp(CORE[1], oy, (1 - brk) * .5 + .0)); }, COL.gold, 1.8, .7 * (1 - brk));
+      sline(() => { g.moveTo(ox, oy); g.lineTo(lerp(ox, CORE[0], (1 - brk) * .5), lerp(oy, CORE[1], (1 - brk) * .5)); }, COL.gold, 1.8, .7 * (1 - brk));
+    }
+    if (rise > 0 && oy > -100) {
+      orb(ox, oy, 11, COL.gold, 1);
+      txt('رهایش کن', ox + 40, oy, 32, COL.gold, eo(pr(t, c30 + .9, .5)) * (1 - pr(t, c31, .4)), { align: 'left', w: 700 });
+    }
+    if (launch > 0) {
+      const ba = 1 - pr(t, c31 + 1.0, 1.2);
+      g.save(); g.globalCompositeOperation = 'lighter';
+      const gr = g.createLinearGradient(0, Math.max(oy, -100), 0, 420);
+      gr.addColorStop(0, rgba(COL.gold, .9 * ba)); gr.addColorStop(1, rgba(COL.gold, 0));
+      g.fillStyle = gr; g.fillRect(ox - 3, Math.max(oy, -100), 6, 420 - Math.max(oy, -100));
+      g.restore();
+      for (let i = 0; i < 4; i++) { const ph = pr(t, c31 + .7 + i * .25, 1.6); if (ph > 0 && ph < 1) sline(() => g.arc(540, -60, 80 + ph * 650, .15 * Math.PI, .85 * Math.PI), COL.teal, 2.5, (1 - ph) * .8); }
+      const ok = eo(pr(t, c31 + 1.0, .6));
+      check(430, 470, 18, COL.teal, ok, ok);
+      txt('ارسال شد', 470, 472, 36, COL.teal, ok * (1 - pr(t, c32 + 1.2, .6)), { align: 'left', w: 700 });
+    }
+    const cl = io(pr(t, c32 - .1, 1.6));
+    if (cl > 0) { ring(540, 950, 500, COL.amber, 2.5, .85, cl, -Math.PI / 2, 1); glow(540, 950, 700, COL.amber, .12 * cl); }
+  },
+  // ------------------------------------------------------------- 14. the 14 days
+  days(t) {
+    const y = 1330, X = d => 120 + (d - 1) * (840 / 13);
+    const c33 = S.s('c33'), c35 = S.s('c35'), c37 = S.s('c37');
+    const base = eo(pr(t, 0, .8));
+    sline(() => { g.moveTo(120, y); g.lineTo(lerp(120, 960, base), y); }, COL.ice, 1.5, .3, 0);
+    const litT = d => d <= 3 ? c33 + .1 + (d - 1) * .35 : d <= 7 ? c35 + .1 + (d - 4) * .3 : c37 + .1 + (d - 8) * .22;
+    let last = 0;
+    for (let d = 1; d <= 14; d++) {
+      const l = eo(pr(t, litT(d), .4)), x = X(d);
+      if (l > 0) last = d - 1 + l;
+      ring(x, y, 9, COL.ice, 1.5, .4 * base, 1, 0, 0);
+      orb(x, y, 6, COL.amber, l);
+      txt(fa(d), x, y + 42, 24, l > .5 ? COL.amber : COL.ice, (.45 + .5 * l) * base, { w: 500 });
+    }
+    if (last > 0) sline(() => { g.moveTo(120, y); g.lineTo(X(1 + last), y); }, COL.amber, 3, .9);
+    [[1, 3, c33, c35], [4, 7, c35, c37], [8, 14, c37, 999]].forEach(([d0, d1, ta, tb], i) => {
+      const act = pr(t, ta - .2, .4) * (1 - pr(t, tb - .3, .4) * .7), x0 = X(d0) - 18, x1 = X(d1) + 18;
+      const a = eo(pr(t, ta - .3, .5));
+      sline(() => { g.moveTo(x0, y + 72); g.lineTo(x0, y + 82); g.lineTo(x1, y + 82); g.lineTo(x1, y + 72); }, act > .5 ? COL.amber : COL.ice, 1.5, (.25 + .6 * act) * a, 0);
+      txt(`روزهای ${fa(d0)} تا ${fa(d1)}`, (x0 + x1) / 2, y + 118, 26, act > .5 ? COL.amber : COL.ice, (.35 + .6 * act) * a, { w: 700 });
+    });
+    const A1 = eo(pr(t, c33 - .1, .6)) * (1 - pr(t, c35 - .45, .5));
+    const A2 = eo(pr(t, c35 - .1, .6)) * (1 - pr(t, c37 - .45, .5));
+    const A3 = eo(pr(t, c37 - .1, .6));
+    if (A1 > 0) {
+      const wv = eo(pr(t, S.s('c34') + .2, 1.6)), fade = 1 - .6 * pr(t, S.s('c34') + 2.6, 1);
+      const p1 = [], p2 = [];
+      for (let x = 140; x <= 940; x += 5) {
+        p1.push([x, 640 + Math.sin(x * .045 + t * 3) * Math.sin(x * .012 + t) * 34 + (hash(Math.floor(x / 5) + Math.floor(t * 14) * 7) - .5) * 26]);
+        if ((x - 140) / 800 <= wv) p2.push([x, 960 + Math.sin(x * .03 - t * 4) * 58]);
+      }
+      sline(ptsPath(p1), COL.violet, 2, .7 * A1 * fade, .5);
+      if (p2.length > 1) sline(ptsPath(p2), COL.amber, 3, A1);
+      txt('فقط خواستن', 940, 545, 34, COL.violet, .85 * A1 * fade, { align: 'right', w: 700 });
+      txt('مطمئن بودن', 940, 860, 34, COL.amber, A1 * eo(pr(t, S.s('c34') + .4, .6)), { align: 'right', w: 700, glow: .4 });
+    }
+    if (A2 > 0) {
+      const cx = 540, cy = 830, rot = t * .1;
+      glow(cx, cy, 300, COL.amber, .25 * A2); orb(cx, cy, 14, COL.amber, A2);
+      for (let i = 0; i < 10; i++) {
+        const k = eo(pr(t, S.s('c36') + .2 + i * .2, .7)), an = i / 10 * TAU + rot;
+        const R = lerp(360, 300, k), x = cx + Math.cos(an) * R, y2 = cy + Math.sin(an) * R;
+        const c = mix(COL.ice, COL.amber, k);
+        if (k > 0) sline(() => { g.moveTo(lerp(x, cx, .14), lerp(y2, cy, .14)); g.lineTo(lerp(x, cx, .14 + .7 * k), lerp(y2, cy, .14 + .7 * k)); }, COL.amber, 1.5, .45 * A2 * k, .4);
+        g.save(); g.translate(x, y2); g.rotate(lerp(an + Math.PI / 2 + Math.PI, an - Math.PI / 2 + Math.PI, k));
+        g.globalAlpha = A2 * (.55 + .45 * k); g.strokeStyle = rgba(c, 1); g.lineWidth = 3;
+        g.beginPath(); g.arc(0, -16, 12, 0, TAU); g.moveTo(-24, 22); g.quadraticCurveTo(0, -6, 24, 22); g.stroke(); g.restore();
+        glow(x, y2, 50, c, .25 * A2 * (.4 + k));
+      }
+    }
+    if (A3 > 0) {
+      const x0 = 150, x1 = 930, yb = 1120, yt = 560;
+      sline(() => { g.moveTo(x0 + 10, yb); g.lineTo(x1 - 10, yb); }, COL.ice, 1.5, .3 * A3, 0);
+      dashed(() => { g.moveTo(x0, yt); g.lineTo(x1, yt); }, COL.amber, 2, .45 * A3, [6, 10], -t * 20);
+      txt('۶۰۰', x0, yt - 40, 34, COL.amber, A3, { w: 900, align: 'left' });
+      const cd = io(pr(t, S.s('c38') - .2, S.e('c38') - S.s('c38') + 1.4));
+      const curve = []; for (let u = 0; u <= cd + 1e-6; u += .01) curve.push([lerp(x0, x1, u), yb - (yb - yt) * Math.pow(u, 3)]);
+      if (curve.length > 1) {
+        g.save(); g.beginPath(); g.moveTo(x0, yb); curve.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(curve[curve.length - 1][0], yb); g.closePath();
+        const gr = g.createLinearGradient(0, yt, 0, yb); gr.addColorStop(0, rgba(COL.amber, .25 * A3)); gr.addColorStop(1, rgba(COL.amber, 0));
+        g.fillStyle = gr; g.fill(); g.restore();
+        sline(ptsPath(curve), COL.amber, 3.5, A3);
+        const tip = curve[curve.length - 1]; orb(tip[0], tip[1], 8, COL.amber, A3);
+      }
+      const ap = eo(pr(t, S.s('c39') + .6, .8));
+      if (ap > 0) {
+        sparkle(x1, yt, 34 * back(Math.min(1, ap * 1.2)) , COL.gold, A3 * ap, t * .4);
+        const b = pr(t, S.s('c39') + .6, 1.4); if (b < 1) ring(x1, yt, 20 + b * 220, COL.gold, 2.5, 1 - b);
+        txt('خواسته', x1 - 60, yt, 32, COL.gold, ap * A3, { w: 700, align: 'right' });
+      }
+    }
+  },
+  // ------------------------------------------------------------- 15. why it works
+  why(t) {
+    const c40 = S.s('c40'), c41 = S.s('c41'), c42 = S.s('c42');
+    const qa = eo(pr(t, 0, .6)) * (1 - pr(t, c41 - .35, .5));
+    if (qa > 0) {
+      const s = lerp(1.2, 1, eo5(pr(t, 0, .9)));
+      g.save(); g.translate(540, 880); g.scale(s, s);
+      g.font = '900 420px Vaz'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
+      g.globalAlpha = qa; g.shadowColor = rgba(COL.violet, .9); g.shadowBlur = 70;
+      g.strokeStyle = rgba(COL.white, .95); g.lineWidth = 4; g.strokeText('؟', 0, 0);
+      g.shadowBlur = 0; g.fillStyle = rgba(COL.violet, .25); g.fillText('؟', 0, 0);
+      g.restore();
+      for (let i = 0; i < 24; i++) { const an = i / 24 * TAU + t * .5, r = 300 + 15 * Math.sin(t * 2 + i); glow(540 + Math.cos(an) * r, 880 + Math.sin(an) * r, 16, i % 2 ? COL.violet : COL.amber, qa * .8); }
+    }
+    const fa_ = eo(pr(t, c41 - .3, .7));
+    const ig = eo(pr(t, c42 + .2, .9));
+    figure(fa_, 1, ig * .9);
+    orb(CORE[0], CORE[1], 8 + 10 * ig, mix(COL.ice, COL.amber, ig), fa_ * (.4 + .6 * ig));
+    // empty thought bubble
+    const ba = eo(pr(t, c41 + .2, .7)), dis = pr(t, c41 + 3.0, 1.3);
+    if (ba > 0) {
+      const fl = .6 + .4 * hash(Math.floor(t * 10));
+      [[655, 560, 12], [715, 480, 18]].forEach(([x, y, r], i) => ring(x, y, r * ba, COL.ice, 2, (1 - dis) * .8, 1, 0, .4));
+      const blobs = [[820, 300, 70], [745, 320, 55], [890, 320, 55], [800, 360, 60], [870, 365, 50], [760, 270, 45], [865, 255, 48]];
+      blobs.forEach(([x, y, r], i) => {
+        const dx = (x - 820) * dis * 1.2, dy = (y - 310) * dis * 1.2 + dis * dis * 300;
+        dashed(() => g.arc(x + dx, y + dy, r * ba * (1 + dis * .3), 0, TAU), COL.ice, 2, (1 - dis) * .55 * fl, [5, 9], t * 10 + i);
+      });
+      txt('فکرِ خالی', 820, 312, 34, COL.ice, ba * (1 - dis) * fl * .9, { w: 500 });
+      if (dis > 0) sline(() => { g.moveTo(745, 312); g.lineTo(lerp(745, 895, eo(dis * 2)), 312); }, COL.coral, 3, 1 - dis);
+    }
+    // the signal
+    if (ig > 0) {
+      for (let i = 0; i < 6; i++) {
+        const ph = (t * .45 + i / 6) % 1, R = 60 + ph * 900;
+        ring(CORE[0], CORE[1], R, COL.amber, 2, (1 - ph) * .55 * ig, 1, 0, .5);
+        for (let j = 0; j < 12; j++) { const an = j / 12 * TAU + i * .3; glow(CORE[0] + Math.cos(an) * R, CORE[1] + Math.sin(an) * R, 14, COL.gold, (1 - ph) * .7 * ig); }
+      }
+      leader(CORE, [760, 1010], [850, 1010], 'سیگنال', COL.amber, eo(pr(t, c42 + .9, .6)), 40);
+    }
+  },
+  // ------------------------------------------------------------- 16. reality answers
+  clear(t) {
+    const cx = 540, cy = 760, R = 310;
+    const c43 = S.s('c43'), c44 = S.s('c44');
+    const m = io(pr(t, c44 + .2, 1.6)), L = io(pr(t, c44 + 1.4, 2.6));
+    const ry = t * .32, tl = .38;
+    const proj = (lat, lon) => {
+      const x = R * Math.cos(lat) * Math.cos(lon + ry), y = R * Math.sin(lat), z = R * Math.cos(lat) * Math.sin(lon + ry);
+      return [cx + x, cy + y * Math.cos(tl) - z * Math.sin(tl), y * Math.sin(tl) + z * Math.cos(tl)];
+    };
+    const thr = cy + R - 2 * R * L; // screen y above which is not yet lit
+    const groups = { fu: [], fl: [], bu: [], bl: [] };
+    const seg = (a, b) => { const front = (a[2] + b[2]) > 0, lit = (a[1] + b[1]) / 2 > thr; groups[(front ? 'f' : 'b') + (lit ? 'l' : 'u')].push([a, b]); };
+    for (let i = 1; i < 8; i++) { const lat = -Math.PI / 2 + i * Math.PI / 8; let p = proj(lat, 0); for (let j = 1; j <= 64; j++) { const q = proj(lat, j / 64 * TAU); seg(p, q); p = q; } }
+    for (let i = 0; i < 12; i++) { const lon = i / 12 * Math.PI; let p = proj(-Math.PI / 2, lon); for (let j = 1; j <= 64; j++) { const q = proj(-Math.PI / 2 + j / 64 * TAU, lon); seg(p, q); p = q; } }
+    const sa = eo(pr(t, 0, .8));
+    const draw = (arr, c, w, a, gl) => sline(() => arr.forEach(([a1, b1]) => { g.moveTo(a1[0], a1[1]); g.lineTo(b1[0], b1[1]); }), c, w, a * sa, gl);
+    const litC = mix(COL.teal, COL.amber, pr(L, .5, .5));
+    draw(groups.bu, COL.ice, 1.2, .14, 0); draw(groups.fu, COL.ice, 1.6, .35, 0);
+    draw(groups.bl, litC, 1.4, .3, .4); draw(groups.fl, litC, 2.2, .9, .8);
+    for (let i = 1; i < 8; i++) for (let j = 0; j < 12; j++) {
+      const p = proj(-Math.PI / 2 + i * Math.PI / 8, j / 12 * TAU);
+      if (p[2] > 0 && p[1] > thr) glow(p[0], p[1], 18, COL.white, .5 * (.6 + .4 * Math.sin(t * 3 + i * j)));
+    }
+    if (L > 0) { glow(cx, cy, 520, litC, .2 * L); const h = pr(t, c44 + 3.8, 1.5); if (h > 0 && h < 1) ring(cx, cy, R + 20 + h * 200, COL.amber, 3, 1 - h); }
+    // source + vertical signal
+    const sy = 1330, top = cy + R + 10;
+    orb(cx, sy, 13, mix(COL.coral, COL.teal, m), sa);
+    const fl = pr(t, c43 + .5, .9); if (fl > 0 && fl < 1) { ring(cx, sy, 20 + fl * 260, COL.white, 3, 1 - fl); glow(cx, sy, 400, COL.white, (1 - fl) * .4); }
+    const reach = eo(pr(t, c43 + .2, 1.2));
+    const pts = [];
+    for (let y = sy; y >= lerp(sy, top, reach); y -= 4) {
+      const u = (sy - y) / (sy - top), env = Math.sin(Math.PI * clamp(u)) * .8 + .2;
+      const nz = Math.sin(y * .11 + t * 21) * Math.sin(y * .027 + t * 7) + (hash(Math.floor(y / 4) + Math.floor(t * 30) * 13) - .5) * .8;
+      pts.push([cx + 34 * env * lerp(nz, Math.sin(y * .045 + t * 7), m), y]);
+    }
+    if (pts.length > 1) sline(ptsPath(pts), mix(COL.coral, COL.teal, m), 2.6, sa);
+    txt('واقعیت', cx, cy - R - 60, 36, litC, sa * (.4 + .6 * L), { w: 700, glow: .4 * L });
+  },
+  // ------------------------------------------------------------- 17. the first minute of the day
+  dawn(t) {
+    const hy = 1180, sr = io(pr(t, .1, 3.4)), sy = lerp(1330, 990, sr);
+    const c45 = S.s('c45'), c46 = S.s('c46');
+    g.save(); const sky = g.createLinearGradient(0, 300, 0, hy);
+    sky.addColorStop(0, rgba(COL.violet, 0)); sky.addColorStop(.6, rgba(COL.coral, .06 * sr)); sky.addColorStop(1, rgba(COL.amber, .22 * sr));
+    g.fillStyle = sky; g.fillRect(0, 300, W, hy - 300); g.restore();
+    glow(540, sy, 700, COL.amber, .35 * sr);
+    // tuning ticks around the sun align ("tuning the signal")
+    const tune = io(pr(t, c45 + .8, 2.2));
+    g.save(); g.globalCompositeOperation = 'lighter'; g.lineWidth = 2.5; g.lineCap = 'round';
+    for (let i = 0; i < 60; i++) {
+      const an = Math.PI + i / 60 * Math.PI + (1 - tune) * Math.sin(i * 1.7) * .25, r = 180;
+      const L = i % 5 ? 14 : 30;
+      g.strokeStyle = rgba(mix(COL.ice, COL.amber, tune), .35 + .45 * tune);
+      g.beginPath(); g.moveTo(540 + Math.cos(an) * r, sy + Math.sin(an) * r); g.lineTo(540 + Math.cos(an) * (r + L), sy + Math.sin(an) * (r + L)); g.stroke();
+    }
+    g.restore();
+    g.save(); g.globalCompositeOperation = 'lighter'; g.lineWidth = 2;
+    for (let i = 0; i < 48; i++) { const an = i / 48 * TAU + t * .05, l = 60 + 50 * hash(i); g.strokeStyle = rgba(COL.amber, .25 * sr); g.beginPath(); g.moveTo(540 + Math.cos(an) * 130, sy + Math.sin(an) * 130); g.lineTo(540 + Math.cos(an) * (130 + l), sy + Math.sin(an) * (130 + l)); g.stroke(); }
+    g.restore();
+    g.save(); const disk = g.createRadialGradient(540, sy, 0, 540, sy, 110); disk.addColorStop(0, '#fff'); disk.addColorStop(.6, rgba(COL.gold, 1)); disk.addColorStop(1, rgba(COL.amber, .9));
+    g.fillStyle = disk; g.beginPath(); g.arc(540, sy, 110, 0, TAU); g.fill(); g.restore();
+    // ground
+    g.save(); const gr = g.createLinearGradient(0, hy, 0, 1500); gr.addColorStop(0, 'rgba(5,6,14,0.96)'); gr.addColorStop(1, 'rgba(5,6,14,0.0)');
+    g.fillStyle = gr; g.fillRect(0, hy, W, 420); g.restore();
+    g.save(); g.globalCompositeOperation = 'lighter';
+    for (let i = -10; i <= 10; i++) { g.strokeStyle = rgba(COL.amber, .1 * sr); g.lineWidth = 1.5; g.beginPath(); g.moveTo(540 + i * 18, hy); g.lineTo(540 + i * 150, 1500); g.stroke(); }
+    for (let j = 0; j < 6; j++) { const yy = hy + Math.pow((j + ((t * .4) % 1)) / 6, 2) * 320; g.strokeStyle = rgba(COL.amber, .1 * sr * (1 - j / 7)); g.beginPath(); g.moveTo(0, yy); g.lineTo(W, yy); g.stroke(); }
+    g.restore();
+    sline(() => { g.moveTo(40, hy); g.lineTo(1040, hy); }, COL.amber, 2, .7 * sr + .2);
+    g.save(); g.translate(540, hy); g.scale(3.2, .12); glow(0, 0, 260, COL.gold, .8 * sr); g.restore();
+    // clock
+    const flip = io(pr(t, c46 - .1, .5)), ca = eo(pr(t, .3, .6));
+    g.save(); g.beginPath(); g.rect(240, 300, 600, 140); g.clip();
+    txt('۰۵:۵۹', 540, 370 - 110 * flip, 110, COL.white, ca * (1 - flip), { w: 300 });
+    txt('۰۶:۰۰', 540, 370 + 110 * (1 - flip), 110, COL.white, ca * flip, { w: 300, glow: .4, glowC: COL.amber });
+    g.restore();
+    txt('دقیقه‌ی اولِ صبح', 540, 480, 34, COL.amber, eo(pr(t, c46 + .2, .6)), { w: 700, glow: .4 });
+  },
+  // ------------------------------------------------------------- 18. before the phone
+  phone(t) {
+    const c47 = S.s('c47'), c48 = S.s('c48'), c49 = S.s('c49');
+    const out = io(pr(t, c48 - .1, .9));
+    orb(540, 880, 12, COL.amber, .5 + .5 * out * (1 - pr(t, c49, .5)));
+    const IC = [COL.coral, COL.violet, COL.teal, COL.sky];
+    for (let i = 0; i < 18; i++) {
+      const tin = c47 - .2 + i * .14, k = back(clamp(pr(t, tin, .5)));
+      if (k <= 0) continue;
+      const tx = 90 + hash(i) * 650, ty = 290 + hash(i + 1) * 1050;
+      const side = hash(i + 2) > .5 ? 1 : -1;
+      const ex = tx + side * 900 * out, ey = ty + (hash(i + 3) - .5) * 400 * out;
+      const x = lerp(tx + side * 700, tx, k) + (ex - tx) + (hash(Math.floor(t * 20) + i) - .5) * 4 * (1 - out);
+      const y = ty + (ey - ty);
+      const a = clamp(k) * (1 - out);
+      if (a <= .01) continue;
+      g.save(); g.translate(x + 125, y + 38); g.rotate((hash(i + 4) - .5) * .25); g.translate(-125, -38); g.globalAlpha = a;
+      g.beginPath(); rrect(0, 0, 250, 76, 18); g.fillStyle = 'rgba(22,26,44,0.85)'; g.fill(); g.strokeStyle = rgba(COL.ice, .3); g.lineWidth = 1.5; g.stroke();
+      g.fillStyle = rgba(IC[i % 4], .9); g.beginPath(); g.arc(212, 38, 18, 0, TAU); g.fill();
+      g.fillStyle = rgba(COL.ice, .55); g.beginPath(); rrect(60 + hash(i + 5) * 40, 22, 120 - hash(i + 5) * 40, 10, 5); g.fill();
+      g.fillStyle = rgba(COL.ice, .3); g.beginPath(); rrect(30 + hash(i + 6) * 60, 44, 150 - hash(i + 6) * 60, 9, 4.5); g.fill();
+      g.fillStyle = rgba(COL.coral, 1); g.beginPath(); g.arc(232, 14, 7, 0, TAU); g.fill();
+      g.restore();
+    }
+    // tomorrow-morning card
+    const ca = back(clamp(pr(t, c48 + .1, .6))) * (1 - pr(t, c49 - .2, .4));
+    if (ca > 0) {
+      g.save(); g.translate(540, 860); g.scale(ca, ca); g.globalAlpha = clamp(ca);
+      g.beginPath(); rrect(-160, -170, 320, 340, 34); g.fillStyle = 'rgba(18,22,40,0.92)'; g.fill(); g.strokeStyle = rgba(COL.amber, .7); g.lineWidth = 2.5; g.stroke();
+      g.beginPath(); rrect(-160, -170, 320, 90, 34); g.fillStyle = rgba(COL.amber, .9); g.fill();
+      g.restore();
+      txt('فردا', 540, 860 - 125 * ca, 42 * ca, [20, 16, 30], clamp(ca), { w: 900 });
+      orb(540, 860 + 15 * ca, 16 * ca, COL.amber, clamp(ca));
+      txt('صبح', 540, 860 + 110 * ca, 40 * ca, COL.gold, clamp(ca), { w: 700 });
+    }
+    // phone + no-sign
+    const pa = eo(pr(t, c49 - .1, .6)), dim = pr(t, c49 + 1.6, .6);
+    if (pa > 0) {
+      g.save(); g.globalAlpha = pa * (1 - .6 * dim);
+      g.beginPath(); rrect(415, 620, 250, 480, 40); g.fillStyle = rgba([30, 40, 70], .5 + .3 * (1 - dim)); g.fill(); g.strokeStyle = rgba(COL.ice, .8); g.lineWidth = 3; g.stroke();
+      g.beginPath(); rrect(500, 640, 80, 18, 9); g.fillStyle = rgba(COL.ice, .5); g.fill();
+      g.restore();
+      glow(540, 860, 280, COL.sky, .25 * pa * (1 - dim));
+      const hk = io(pr(t, c49 + .1, 1.2)) * (1 - io(pr(t, c49 + 1.8, .8)));
+      const hx = lerp(900, 640, hk), hy = lerp(1420, 1060, hk);
+      g.save(); g.globalAlpha = pa; g.lineCap = 'round';
+      const fp = () => { g.beginPath(); g.moveTo(hx + 320, hy + 300); g.quadraticCurveTo(hx + 70, hy + 90, hx, hy); };
+      g.strokeStyle = rgba(COL.ice, .85); g.lineWidth = 50; fp(); g.stroke();
+      g.strokeStyle = 'rgb(14,17,32)'; g.lineWidth = 44; fp(); g.stroke(); g.restore();
+      glow(hx, hy, 30, COL.ice, .5 * pa);
+      const ns = eo(pr(t, c49 + 1.1, .7));
+      if (ns > 0) {
+        ring(540, 860, 330, COL.coral, 6, .95, ns, -Math.PI / 4 * 3);
+        sline(() => { g.moveTo(540 - 233, 860 - 233); g.lineTo(lerp(540 - 233, 540 + 233, eo(pr(t, c49 + 1.4, .5))), lerp(860 - 233, 860 + 233, eo(pr(t, c49 + 1.4, .5)))); }, COL.coral, 6, .95);
+      }
+    }
+  },
+  // ------------------------------------------------------------- 19. eyes open
+  eye(t) {
+    const c50 = S.s('c50'), c51 = S.s('c51'), e51 = S.e('c51');
+    const cx = 540, cy = 860, hw = 430;
+    const end = io(pr(t, e51 + .15, 1.0));
+    const o = io(pr(t, .25, 1.5)) * lerp(1, .9, end);
+    const lum = eo(pr(t, c50 + 2.4, 1.6));
+    const ea = 1 - end;
+    const lid = (dir, k) => { g.moveTo(cx - hw, cy); g.quadraticCurveTo(cx, cy + dir * 420 * k, cx + hw, cy); };
+    // outward rays (outside the eye)
+    if (lum > 0) {
+      g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; g.lineWidth = 2;
+      for (let i = 0; i < 48; i++) {
+        const an = i / 48 * TAU + t * .04, r0 = 240, l = (150 + 200 * hash(i)) * lum;
+        g.strokeStyle = rgba(COL.amber, .16 * lum * ea);
+        g.beginPath(); g.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0 * .9); g.lineTo(cx + Math.cos(an) * (r0 + l), cy + Math.sin(an) * (r0 + l) * .9); g.stroke();
+      }
+      g.restore();
+      for (let i = 0; i < 4; i++) { const ph = (t * .35 + i / 4) % 1; g.save(); g.translate(cx, cy); g.scale(1, .62); ring(0, 0, 300 + ph * 520, COL.amber, 2, (1 - ph) * .4 * lum * ea, 1, 0, .4); g.restore(); }
+      glow(cx, cy, 650, COL.amber, .22 * lum * ea);
+    }
+    // iris inside the lids
+    g.save(); g.beginPath(); lid(-1, o); g.quadraticCurveTo(cx, cy + 420 * o, cx - hw, cy); g.closePath(); g.clip();
+    const ir = 175;
+    glow(cx, cy, 300, mix(COL.teal, COL.amber, lum), .45 * ea);
+    g.save(); g.globalCompositeOperation = 'lighter'; g.lineWidth = 1.5;
+    for (let i = 0; i < 90; i++) { const an = i / 90 * TAU; g.strokeStyle = rgba(mix(COL.teal, COL.amber, lum), .3 * ea); g.beginPath(); g.moveTo(cx + Math.cos(an) * 60, cy + Math.sin(an) * 60); g.lineTo(cx + Math.cos(an) * (ir - 10 * hash(i)), cy + Math.sin(an) * (ir - 10 * hash(i))); g.stroke(); }
+    g.restore();
+    for (let L = 0; L < 3; L++) sline(ptsPath(rose(cx, cy, 80 + L * 34, [5, 7, 9][L], .1, t * (1 + L * .4) * (L % 2 ? 1 : -1), 160)), mix(COL.teal, COL.amber, lum), 1.8, .8 * ea);
+    ring(cx, cy, ir, mix(COL.teal, COL.amber, lum), 2.5, .9 * ea);
+    orb(cx, cy, 20 + 10 * lum, COL.amber, ea);
+    g.restore();
+    sline(() => lid(-1, o), mix(COL.ice, COL.amber, lum), 3, .95 * ea);
+    sline(() => lid(1, o), mix(COL.ice, COL.amber, lum), 3, .95 * ea);
+    // end card
+    if (end > 0) {
+      const ta = eo(pr(t, e51 + .7, 1));
+      orb(540, 700, 10, COL.amber, ta);
+      txt('فرکانسِ تو', 540, 830, 92, COL.white, ta, { w: 900, glow: .5, glowC: COL.amber });
+      txt('واقعیتِ تو را می‌سازد', 540, 935, 46, COL.amber, eo(pr(t, e51 + .9, 1)), { w: 500 });
+    }
+  },
+};
+
+// shared pieces ---------------------------------------------------------
+function leader(from, mid, to, label, c, a, size = 36) {
+  if (a <= .003) return;
+  const p = polyLen([[from[0] + 30, from[1] - 15], mid, to]);
+  sline(() => polyPath(p, 0, a), c, 2, .85);
+  if (a > .6) orb(to[0], to[1], 4, c, (a - .6) / .4);
+  txt(label, to[0] + 18, to[1], size, c, pr(a, .5, .5), { align: 'left', w: 700, glow: .4 });
+}
+const EMO = [[100, 'ترس'], [200, 'شجاعت'], [350, 'پذیرش'], [500, 'عشق'], [600, 'آرامش'], [750, 'روشن‌بینی']];
+function scaleBar(bx, dr, fv, la) {
+  const yv = v => 1380 - v;
+  sline(() => { g.moveTo(bx, 1380); g.lineTo(bx, lerp(1380, 380, dr)); }, COL.ice, 2, .5, .3);
+  g.save(); g.globalCompositeOperation = 'lighter'; g.strokeStyle = rgba(COL.ice, .4); g.lineWidth = 2; g.beginPath();
+  for (let v = 0; v <= 1000; v += 50) { if (v / 1000 > dr) break; const L = v % 100 ? 10 : 22; g.moveTo(bx - L, yv(v)); g.lineTo(bx, yv(v)); }
+  g.stroke(); g.restore();
+  for (let v = 0; v <= 1000; v += 100) { if (v / 1000 > dr) break; txt(fa(v), bx - 36, yv(v), 24, COL.ice, .5, { align: 'right', w: 500 }); }
+  if (fv > 0) {
+    const gr = g.createLinearGradient(0, 1380, 0, 380);
+    LEVEL.forEach(([v, c]) => gr.addColorStop(v / 1000, rgba(c, 1)));
+    g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+    g.globalAlpha = .25 * la; g.strokeStyle = gr; g.lineWidth = 16; g.beginPath(); g.moveTo(bx, 1380); g.lineTo(bx, yv(fv)); g.stroke();
+    g.globalAlpha = la; g.lineWidth = 5; g.beginPath(); g.moveTo(bx, 1380); g.lineTo(bx, yv(fv)); g.stroke();
+    g.restore();
+    if (la > .5 && fv < 1000) orb(bx, yv(fv), 9, levelCol(fv), 1);
+    EMO.forEach(([v, s]) => {
+      const a = clamp((fv - v) / 90) * la; if (a <= 0) return;
+      const c = levelCol(v);
+      orb(bx, yv(v), 4, c, a);
+      sline(() => { g.moveTo(bx + 12, yv(v)); g.lineTo(bx + 12 + 30 * a, yv(v)); }, c, 2, a, .3);
+      txt(s, bx + 52, yv(v), 28, c, a, { align: 'left', w: 700 });
+    });
+  }
+}
+function plea(t, launchUntil, dim, xAt) {
+  const bx0 = 180, bx1 = 900, by = 520, ox = 540, oy = 1200;
+  const ba = eo(pr(t, 0, .8));
+  g.save(); const gr = g.createLinearGradient(0, by - 34, 0, by + 34);
+  gr.addColorStop(0, rgba(COL.ice, 0)); gr.addColorStop(.5, rgba(COL.ice, .15 * ba)); gr.addColorStop(1, rgba(COL.ice, 0));
+  g.fillStyle = gr; g.fillRect(bx0, by - 34, bx1 - bx0, 68);
+  g.strokeStyle = rgba(COL.ice, .16 * ba); g.lineWidth = 1.5; g.beginPath();
+  for (let x = bx0 + 10; x < bx1; x += 22) { g.moveTo(x, by + 14); g.lineTo(x + 14, by - 14); }
+  g.stroke(); g.restore();
+  sline(() => { g.moveTo(lerp(540, bx0, ba), by - 16); g.lineTo(lerp(540, bx1, ba), by - 16); g.moveTo(lerp(540, bx0, ba), by + 16); g.lineTo(lerp(540, bx1, ba), by + 16); }, COL.ice, 2, .75 * ba, .5);
+  txt('واقعیت', bx1, by - 70, 34, COL.ice, .75 * ba, { align: 'right', w: 700 });
+  const pos = (i, age, v, vx) => {
+    const hitA = (oy - by - 16) / v;
+    if (age < hitA) return [ox + vx * age, oy - v * age, 1, false];
+    const b = age - hitA;
+    return [ox + vx * hitA + vx * .35 * b + (hash(i + 9) - .5) * 260 * b, by + 16 + v * .22 * b + 700 * b * b, Math.max(0, 1 - b * 1.1), true, b, ox + vx * hitA];
+  };
+  for (let i = 0; i < 80; i++) {
+    const t0 = .25 + i * .07 + hash(i) * .05; if (t0 > launchUntil) break;
+    const age = t - t0; if (age < 0) continue;
+    const v = 950 + hash(i + 7) * 550, vx = (hash(i + 3) - .5) * 520;
+    const p = pos(i, age, v, vx); if (p[2] <= 0 || p[1] > 1500) continue;
+    const q = pos(i, Math.max(0, age - .05), v, vx);
+    const c = mix(COL.coral, COL.ice, dim * .5);
+    sline(() => { g.moveTo(q[0], q[1]); g.lineTo(p[0], p[1]); }, c, 2.2, p[2] * .85 * (1 - dim * .5), .5);
+    glow(p[0], p[1], 16, c, .5 * p[2]);
+    if (p[3] && p[4] < .22) glow(p[5], by + 16, 70, COL.coral, (1 - p[4] / .22) * .7);
+  }
+  const WORDS = ['لطفاً', 'خواهش', 'التماس', 'آخه چرا؟', 'تقلا'];
+  WORDS.forEach((w, i) => {
+    const t0 = .6 + i * .9; if (t0 > launchUntil) return;
+    const age = t - t0; if (age < 0) return;
+    const v = 520, hitA = (oy - 80 - by - 50) / v;
+    let y, a;
+    if (age < hitA) { y = oy - 80 - v * age; a = eo(clamp(age * 3)); } else { const b = age - hitA; y = by + 50 + 260 * b * b + 60 * b; a = Math.max(0, 1 - b * 1.3); }
+    const x = 540 + (i % 2 ? 1 : -1) * (120 + 60 * hash(i));
+    txt(w, x, y, 32, COL.coral, a * .9 * (1 - dim * .6), { w: 700 });
+  });
+  const wa = 1 - dim * .75;
+  const pts = [];
+  for (let x = 120; x <= 960; x += 5) {
+    const u = (x - 540) / 300, env = Math.exp(-u * u);
+    pts.push([x, oy + env * wa * (Math.sin(x * .05 + t * 19) * Math.sin(x * .013 + t * 7) * 55 + (hash(Math.floor(x / 5) + Math.floor(t * 30) * 31) - .5) * 40)]);
+  }
+  sline(ptsPath(pts), COL.coral, 2.2, .8 * (1 - dim * .4));
+  orb(ox, oy, 12, COL.coral, 1 - dim * .5);
+  if (xAt >= 0) {
+    const k = pr(t, xAt, .5);
+    cross(540, by, 40, COL.coral, 1, eo(k));
+    txt('بدون پاسخ', 540, by + 95, 36, COL.coral, eo(pr(t, xAt + .3, .5)), { w: 700, glow: .4 });
+  }
+}
+
+// ---------------- background / overlays ----------------
+const MOOD = {
+  hook: [COL.teal, COL.violet], plead: [COL.coral, COL.violet], wall: [COL.coral, COL.ice], tune: [COL.teal, COL.violet],
+  spark: [COL.ice, COL.teal], hawkins: [COL.violet, COL.sky], scale: [COL.coral, COL.amber], align: [COL.amber, COL.teal],
+  step1: [COL.amber, COL.violet], step2: [COL.amber, COL.teal], step3: [COL.amber, COL.violet], step4: [COL.gold, COL.violet],
+  step5: [COL.amber, COL.teal], days: [COL.teal, COL.amber], why: [COL.violet, COL.amber], clear: [COL.teal, COL.violet],
+  dawn: [COL.amber, COL.coral], phone: [COL.sky, COL.violet], eye: [COL.amber, COL.teal]
+};
+const BASE = (() => { const gr = M.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#04050c'); gr.addColorStop(.5, '#070a17'); gr.addColorStop(1, '#0a0918'); return gr; })();
+const VIG = (() => {
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  const gr = x.createRadialGradient(540, 900, 380, 540, 960, 1250); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.72)');
+  x.fillStyle = gr; x.fillRect(0, 0, W, H);
+  const b = x.createLinearGradient(0, 1380, 0, 1800); b.addColorStop(0, 'rgba(2,3,8,0)'); b.addColorStop(.5, 'rgba(2,3,8,0.45)'); b.addColorStop(1, 'rgba(2,3,8,0.2)');
+  x.fillStyle = b; x.fillRect(0, 1380, W, 420);
+  return c;
+})();
+const GRAIN = [0, 1, 2].map(k => {
+  const c = document.createElement('canvas'); c.width = 360; c.height = 640; const x = c.getContext('2d');
+  const d = x.createImageData(360, 640);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  x.putImageData(d, 0, 0); return c;
+});
+function sceneAt(t) { let k = 0; for (let i = 0; i < TL.scenes.length; i++) if (t >= TL.scenes[i].start) k = i; return k; }
+function background(t) {
+  g = M; M.fillStyle = BASE; M.fillRect(0, 0, W, H);
+  const k = sceneAt(t), s = TL.scenes[k], m = MOOD[s.name], pm = k ? MOOD[TL.scenes[k - 1].name] : m;
+  const b = io(pr(t - s.start, 0, 1.6));
+  const c1 = mix(pm[0], m[0], b), c2 = mix(pm[1], m[1], b);
+  glow(300 + 140 * Math.sin(t * .13), 520 + 170 * Math.sin(t * .09), 1000, c1, .12);
+  glow(800 + 110 * Math.cos(t * .11), 1420 + 130 * Math.sin(t * .07), 1050, c2, .10);
+  glow(540, 900, 650, c1, .05);
+  M.save(); M.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 150; i++) {
+    const d = .3 + .7 * hash(i), x = hash(i + 1) * W + Math.sin(t * .1 + i) * 20;
+    let y = (hash(i + 2) * H - t * 14 * d) % H; if (y < 0) y += H;
+    const a = (.12 + .45 * hash(i + 3)) * (.55 + .45 * Math.sin(t * (1 + hash(i + 4) * 2) + i));
+    M.fillStyle = `rgba(220,230,255,${a * .55})`; M.beginPath(); M.arc(x, y, .8 + 1.5 * d, 0, TAU); M.fill();
+  }
+  M.restore();
+}
+function hud(t) {
+  g = M;
+  const a = eo(pr(t, .6, 1)) * (1 - pr(t, TL.total - 2.2, 1));
+  if (a <= 0) return;
+  const steps = ['c14', 'c18', 'c22', 'c25', 'c29'];
+  let n = 0; steps.forEach(id => { if (t >= CH[id].start) n++; });
+  const full = pr(t, CH.c31.start + .3, .3) * (1 - pr(t, CH.c31.start + 1.6, 1));
+  for (let i = 0; i < 5; i++) {
+    const h = 14 + i * 9, x = 540 - 58 + i * 26, y = 162;
+    const lit = i < n, pulse = lit ? 1 - pr(t, CH[steps[i]].start, 1.2) : 0;
+    M.save(); M.globalAlpha = a;
+    M.beginPath(); rrect(x - 6, y - h, 12, h, 3);
+    if (lit) { M.fillStyle = rgba(COL.amber, 1); M.fill(); } else { M.strokeStyle = 'rgba(255,255,255,0.22)'; M.lineWidth = 1.5; M.stroke(); }
+    M.restore();
+    if (lit) glow(x, y - h / 2, 30 + 40 * pulse + 30 * full, COL.amber, (.35 + .6 * pulse + .5 * full) * a);
+  }
+  txt('قدرت سیگنال', 540, 198, 22, COL.ice, .45 * a, { w: 500 });
+}
+const strip = s => s.replace(/[،؛.?؟…!—:]/g, '');
+function captions(t) {
+  g = M;
+  const cs = TL.chunks;
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i]; if (c.title) continue;
+    const next = i + 1 < cs.length ? cs[i + 1].start : c.end + 1.2;
+    const tOut = i + 1 < cs.length ? next - .12 : c.end + .9;
+    if (t < c.start - .25 || t > tOut + .25) continue;
+    const ain = eo(pr(t, c.start - .25, .35)), aout = 1 - pr(t, tOut - .2, .3);
+    const A = ain * aout; if (A <= 0) continue;
+    const lines = c.cap.split('\n').map(l => l.split(' ').filter(Boolean));
+    let size = 52;
+    M.save(); M.font = `700 ${size}px Vaz`; M.direction = 'rtl';
+    const sp = () => M.measureText(' ').width * 1.1;
+    let maxW = Math.max(...lines.map(ws => ws.reduce((s, w) => s + M.measureText(w).width, 0) + sp() * (ws.length - 1)));
+    if (maxW > 930) { size = Math.floor(size * 930 / maxW); M.font = `700 ${size}px Vaz`; }
+    const total = lines.flat().reduce((s, w) => s + w.length, 0);
+    const hl = (c.hl || []).map(strip);
+    const lh = size * 1.55, y0 = 1600 - (lines.length - 1) * lh / 2 + lerp(16, 0, ain);
+    let acc = 0;
+    lines.forEach((ws, li) => {
+      const lw = ws.reduce((s, w) => s + M.measureText(w).width, 0) + sp() * (ws.length - 1);
+      let x = 540 + lw / 2; const y = y0 + li * lh;
+      ws.forEach(w => {
+        const tw = c.start + (acc / total) * (c.end - c.start) * .92; acc += w.length;
+        const k = eo(pr(t, tw - .06, .28)), isH = hl.includes(strip(w));
+        const ww = M.measureText(w).width;
+        M.globalAlpha = A * lerp(.3, 1, k);
+        M.textAlign = 'right'; M.textBaseline = 'middle';
+        if (isH && k > 0) { M.shadowColor = rgba(COL.amber, .85 * k); M.shadowBlur = 22; M.fillStyle = rgba(mix(COL.white, COL.gold, k), 1); }
+        else { M.shadowBlur = 0; M.fillStyle = '#fff'; }
+        M.fillText(w, x, y + lerp(6, 0, k));
+        x -= ww + sp();
+      });
+    });
+    M.restore();
+  }
+}
+
+// ---------------- frame ----------------
+const XF = .5;
+function drawScene(k, t, alpha) {
+  const s = TL.scenes[k]; S = mkS(s);
+  const lt = t - s.start;
+  g = LX; LX.setTransform(1, 0, 0, 1, 0, 0); LX.clearRect(0, 0, W, H);
+  const z = 1 + .035 * clamp(lt / S.d) + .04 * (1 - eo(pr(lt, -XF, XF + .6)));
+  LX.translate(540, 900); LX.scale(z, z); LX.translate(-540, -900);
+  SCENES[s.name](lt);
+  LX.setTransform(1, 0, 0, 1, 0, 0);
+  M.save(); M.globalAlpha = alpha; M.drawImage(LC, 0, 0); M.restore();
+}
+window.renderFrame = function (i) {
+  const t = i / FPS;
+  background(t);
+  const k = sceneAt(t), s = TL.scenes[k];
+  if (k + 1 < TL.scenes.length && t > s.end - XF) {
+    const a = io(pr(t, s.end - XF, XF));
+    drawScene(k, t, 1 - a); drawScene(k + 1, t, a);
+  } else drawScene(k, t, 1);
+  // fade in / out of the whole film
+  g = M;
+  M.drawImage(VIG, 0, 0);
+  hud(t);
+  captions(t);
+  M.save(); M.globalAlpha = .055; M.drawImage(GRAIN[i % 3], (i * 37) % 60 - 60, (i * 53) % 80 - 80, W + 120, H + 160); M.restore();
+  const fade = Math.max(1 - pr(t, 0, .8), pr(t, TL.total - 1.2, 1.2));
+  if (fade > 0) { M.fillStyle = `rgba(0,0,0,${fade})`; M.fillRect(0, 0, W, H); }
+};
+window.ready = Promise.all([300, 400, 500, 700, 900].map(w => document.fonts.load(`${w} 40px Vaz`, 'سلام ۱۲۳')));
+</script>
+</body>
+</html>

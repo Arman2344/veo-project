@@ -4,3 +4,6 @@ coverage/
 *.log
 .DS_Store
 frontend/dist/
+motion/frequency-reel/soundtrack.wav
+motion/frequency-reel/preview/
+motion/frequency-reel/seg_*.mp4
