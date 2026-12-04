@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<title>Anger neuroscience — 80s 9:16 neon infographic</title>
+<style>
+@font-face { font-family: 'Vazirmatn'; src: url('fonts/Vazirmatn-Regular.woff2') format('woff2'); font-weight: 400; }
+@font-face { font-family: 'Vazirmatn'; src: url('fonts/Vazirmatn-Bold.woff2') format('woff2'); font-weight: 700; }
+@font-face { font-family: 'Vazirmatn'; src: url('fonts/Vazirmatn-Black.woff2') format('woff2'); font-weight: 900; }
+html, body { margin: 0; background: #000208; }
+canvas { display: block; width: 1080px; height: 1920px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="data.js"></script>
+<script>
+// ?text=1 burns in title, labels and subtitles; default is the clean plate (no text) for CapCut.
+const W = 1080, H = 1920, FPS = 30, DUR = 80, FRAMES = DUR * FPS;
+window.FRAMES = FRAMES;
+const TEXT = new URLSearchParams(location.search).get('text') === '1';
+const CY = '#00F0FF', RED = '#FF2A2A', GOLD = '#FFC857', WHITE = '#FFFFFF';
+
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const out = cv.getContext('2d');
+const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+const g = sc.getContext('2d');
+const b1 = document.createElement('canvas'); b1.width = W / 4; b1.height = H / 4;
+const bx1 = b1.getContext('2d');
+const b2 = document.createElement('canvas'); b2.width = W / 10; b2.height = H / 10;
+const bx2 = b2.getContext('2d');
+
+// ---------- helpers
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const easeInOut = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
+let SA = 1; // alpha of the shot being drawn (crossfades)
+
+function stroke(p, color, w, a = 1) {
+  if (a <= 0) return;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = color;
+  g.globalAlpha = SA * a * .22; g.lineWidth = w * 3.4; g.stroke(p);
+  g.globalAlpha = SA * a; g.lineWidth = w; g.stroke(p);
+  g.strokeStyle = WHITE; g.globalAlpha = SA * a * .85; g.lineWidth = Math.max(1, w * .36); g.stroke(p);
+  g.restore();
+}
+function plain(p, color, w, a = 1) {
+  if (a <= 0) return;
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = color; g.globalAlpha = SA * a; g.lineWidth = w; g.stroke(p); g.restore();
+}
+function fill(p, color, a = 1) { if (a <= 0) return; g.save(); g.fillStyle = color; g.globalAlpha = SA * a; g.fill(p); g.restore(); }
+function glowDot(x, y, r, color, a = 1) {
+  if (a <= 0) return;
+  g.save(); g.globalAlpha = SA * a;
+  const gr = g.createRadialGradient(x, y, 0, x, y, r * 4);
+  gr.addColorStop(0, color); gr.addColorStop(.25, color + '88'); gr.addColorStop(1, color + '00');
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 4, 0, TAU); g.fill();
+  g.fillStyle = WHITE; g.beginPath(); g.arc(x, y, r * .55, 0, TAU); g.fill();
+  g.restore();
+}
+function radial(x, y, r, color, a) {
+  if (a <= 0) return;
+  g.save(); g.globalAlpha = SA * a;
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, color); gr.addColorStop(1, color + '00');
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.restore();
+}
+function circle(x, y, r, a0 = 0, a1 = TAU) { const p = new Path2D(); p.arc(x, y, Math.max(.1, r), a0, a1); return p; }
+function line(pts) { const p = new Path2D(); p.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) p.lineTo(pts[i][0], pts[i][1]); return p; }
+function smooth(pts, closed = false) {
+  const p = new Path2D(), n = pts.length;
+  const at = (i) => closed ? pts[(i + n) % n] : pts[clamp(i, 0, n - 1)];
+  p.moveTo(pts[0][0], pts[0][1]);
+  const segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    p.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6, p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+  }
+  if (closed) p.closePath();
+  return p;
+}
+function zigzag(x0, y0, x1, y1, n, amp, r) {
+  const pts = []; for (let i = 0; i <= n; i++) {
+    const t = i / n, nx = -(y1 - y0), ny = x1 - x0, L = Math.hypot(nx, ny) || 1;
+    const o = (i === 0 || i === n) ? 0 : (r() - .5) * 2 * amp;
+    pts.push([lerp(x0, x1, t) + nx / L * o, lerp(y0, y1, t) + ny / L * o]);
+  } return pts;
+}
+
+// ---------- stick figure (y = feet)
+function figure(x, y, h, color, o = {}) {
+  const s = h / 100, lean = o.lean || 0, w = o.w || Math.max(3, 4.2 * s);
+  const hip = [x + lean * 10 * s, y - 46 * s];
+  const neck = [x + lean * 24 * s, y - 80 * s];
+  const head = [neck[0] + lean * 3 * s, neck[1] - 11 * s];
+  const sh = [neck[0] + lean * 1 * s, neck[1] + 5 * s];
+  const legs = new Path2D();
+  const sl = o.stride || 12;
+  legs.moveTo(x - sl * s, y); legs.lineTo(hip[0], hip[1]); legs.lineTo(x + sl * s, y);
+  legs.moveTo(hip[0], hip[1]); legs.lineTo(neck[0], neck[1]);
+  const arm = (a, bend, side) => {
+    const e = [sh[0] + Math.sin(a) * 17 * s, sh[1] + Math.cos(a) * 17 * s];
+    const h2 = [e[0] + Math.sin(a + bend) * 16 * s, e[1] + Math.cos(a + bend) * 16 * s];
+    legs.moveTo(sh[0], sh[1]); legs.lineTo(e[0], e[1]); legs.lineTo(h2[0], h2[1]);
+    return h2;
+  };
+  const hl = arm(o.aL ?? -.25, o.bL ?? -.05);
+  const hr = arm(o.aR ?? .25, o.bR ?? .05);
+  stroke(legs, color, w, o.a ?? 1);
+  stroke(circle(head[0], head[1], 9 * s), color, w, o.a ?? 1);
+  return { head, neck, hip, hl, hr, chest: [lerp(neck[0], hip[0], .3), lerp(neck[1], hip[1], .3)], s };
+}
+
+// ---------- head profile + brain (unit coordinates, facing right)
+const HEAD = [[-.24, .62], [-.30, .40], [-.40, .16], [-.43, -.10], [-.38, -.34], [-.24, -.50], [-.02, -.57], [.19, -.51], [.32, -.36], [.37, -.18], [.39, -.03],
+  [.45, .09], [.48, .15], [.44, .19], [.43, .23], [.45, .26], [.42, .29], [.43, .32], [.41, .37], [.38, .42], [.28, .46], [.16, .47], [.12, .64]];
+const BRAIN = (() => {
+  const pts = [], cx = -.03, cy = -.22;
+  for (let i = 0; i < 56; i++) {
+    const a = i / 56 * TAU;
+    let rx = .325, ry = .245;
+    if (Math.sin(a) > 0) ry *= .82 + .1 * Math.cos(a); // flatter underside
+    const bump = 1 + .028 * Math.sin(a * 11) + .015 * Math.sin(a * 23);
+    pts.push([cx + Math.cos(a) * rx * bump, cy + Math.sin(a) * ry * bump]);
+  }
+  return pts;
+})();
+const GYRI = (() => {
+  const r = rng(11), list = [];
+  for (let k = 0; k < 20; k++) {
+    let x = -.3 + r() * .58, y = -.42 + r() * .36, a = r() * TAU; const pts = [[x, y]];
+    for (let i = 0; i < 8; i++) { a += (r() - .5) * 1.8; x += Math.cos(a) * .045; y += Math.sin(a) * .045; pts.push([x, y]); }
+    list.push(pts);
+  }
+  list.push([[.20, -.07], [.10, -.11], [0, -.15], [-.10, -.17], [-.19, -.19]]); // lateral fissure
+  list.push([[.02, -.46], [.0, -.36], [.03, -.27], [.0, -.19]]); // central sulcus
+  return list;
+})();
+const CEREB = (() => { const pts = []; for (let i = 0; i < 24; i++) { const a = i / 24 * TAU; pts.push([-.22 + Math.cos(a) * .1, .05 + Math.sin(a) * .06]); } return pts; })();
+const AMY = [.08, -.05], PFC = [.235, -.27];
+
+function cam(cx, cy, s) { return { cx, cy, s, P: (u, v) => [cx + u * s, cy + v * s], map: (pts) => pts.map((q) => [cx + q[0] * s, cy + q[1] * s]) }; }
+function drawHead(c, col, a = 1, w = 5) { stroke(smooth(c.map(HEAD)), col, w, a); }
+function brainPath(c) { return smooth(c.map(BRAIN), true); }
+function drawBrain(c, col, a = 1, w = 4, gyriCol = col, gyriA = .55) {
+  const bp = brainPath(c);
+  fill(bp, col, .05 * a);
+  g.save(); g.clip(bp);
+  for (const gy of GYRI) stroke(smooth(c.map(gy)), gyriCol, w * .55, a * gyriA);
+  g.restore();
+  stroke(bp, col, w, a);
+  stroke(smooth(c.map(CEREB), true), col, w * .7, a * .8);
+  stroke(smooth(c.map([[-.13, -.02], [-.11, .12], [-.10, .26]])), col, w * .8, a * .8); // brain stem
+}
+
+// symmetric front-view brain icon
+const FRONT = (() => {
+  const half = [];
+  for (let i = 0; i <= 28; i++) {
+    const a = -Math.PI / 2 - i / 28 * Math.PI; // left half, top -> bottom
+    const bump = 1 + .035 * Math.sin(i * 1.7);
+    half.push([-.04 + Math.cos(a) * .5 * bump, Math.sin(a) * .42 * bump * (Math.sin(a) > 0 ? .85 : 1)]);
+  }
+  const r = rng(5), gy = [];
+  for (let k = 0; k < 7; k++) {
+    let x = -.42 + r() * .3, y = -.3 + r() * .55, an = r() * TAU; const pts = [[x, y]];
+    for (let i = 0; i < 6; i++) { an += (r() - .5) * 1.6; x = clamp(x + Math.cos(an) * .06, -.45, -.1); y = clamp(y + Math.sin(an) * .06, -.33, .3); pts.push([x, y]); }
+    gy.push(pts);
+  }
+  return { half, gy };
+})();
+function frontBrain(x, y, s, colL, colR, a = 1, w = 4) {
+  const M = (pts, m) => pts.map((q) => [x + q[0] * s * m, y + q[1] * s]);
+  for (const [m, col] of [[1, colL], [-1, colR]]) {
+    const p = smooth(M(FRONT.half, m));
+    fill(p, col, .06 * a);
+    stroke(p, col, w, a);
+    for (const gg of FRONT.gy) stroke(smooth(M(gg, m)), col, w * .6, a * .7);
+  }
+}
+
+// ---------- stars
+const STARS = (() => { const r = rng(3), s = []; for (let i = 0; i < 150; i++) s.push({ x: r() * W, y: r() * H, z: .3 + r() * 1.3, c: r() < .65 ? CY : GOLD, p: r() * TAU, v: 4 + r() * 10 }); return s; })();
+function drawStars(t) {
+  for (const s of STARS) {
+    const y = ((s.y - t * s.v * s.z) % H + H) % H, x = s.x + Math.sin(t * .2 + s.p) * 12;
+    const a = (.25 + .35 * Math.sin(t * 1.3 + s.p * 3) ** 2) * s.z * .7;
+    out.globalAlpha = a; out.fillStyle = s.c; out.beginPath(); out.arc(x, y, s.z * 1.5, 0, TAU); out.fill();
+  }
+  out.globalAlpha = 1;
+}
+
+// ================= SHOTS (t = local seconds, d = shot duration)
+const FLOOR = 1180;
+function floorLine(a = 1, col = CY, y = FLOOR) {
+  stroke(line([[60, y], [W - 60, y]]), col, 3, a * .9);
+  g.save(); g.globalAlpha = SA * a * .25; const gr = g.createLinearGradient(0, y, 0, y + 140); gr.addColorStop(0, col + '55'); gr.addColorStop(1, col + '00'); g.fillStyle = gr; g.fillRect(60, y, W - 120, 140); g.restore();
+}
+function reflected(fn) { // mirrored, faded copy under the floor
+  g.save(); g.translate(0, FLOOR * 2); g.scale(1, -1); const s = SA; SA *= .16; fn(); SA = s; g.restore();
+}
+
+function shot1(t, d) {
+  const appear = easeOut(t / .6);
+  const people = () => {
+    figure(560, FLOOR - 60, 210, CY, { a: .38 * appear, aL: -.15, aR: .15 });
+    figure(680, FLOOR - 50, 220, CY, { a: .38 * appear, aL: -.2, aR: .1 });
+    const shake = Math.sin(t * 40) * 3;
+    figure(300, FLOOR, 360, CY, { a: appear, lean: -.12 * ease((t - 1) / 2), aL: -.35, aR: .35 });
+    figure(800 + shake * .5, FLOOR, 370, RED, { a: appear, lean: .25, aR: .35, bR: .25, aL: -2.1 - .25 * Math.sin(t * 7), bL: -.2 });
+  };
+  floorLine(appear);
+  reflected(people);
+  people();
+  // jagged shockwaves travelling right -> left
+  for (let k = 0; k < 6; k++) {
+    const st = 1 + k * 0.9, lt = t - st; if (lt < 0 || lt > 1.4) continue;
+    const pr = lt / 1.4, x = lerp(690, 380, easeOut(pr)), r = rng(100 + k);
+    const pts = []; const R = 60 + 140 * pr;
+    for (let i = 0; i <= 12; i++) { const an = Math.PI * (.68 + .64 * i / 12); const rr = R * (1 + (r() - .5) * .35); pts.push([x + 180 + Math.cos(an) * rr, FLOOR - 270 + Math.sin(an) * rr]); }
+    stroke(line(pts), RED, 5, (1 - pr) * appear);
+  }
+  // white diagonal pointer
+  const pp = easeOut((t - .8) / .8);
+  if (pp > 0) {
+    const a = [300, FLOOR - 400], bb = [lerp(300, 410, pp), lerp(FLOOR - 400, FLOOR - 520, pp)];
+    stroke(line([a, bb, [bb[0] + 70 * clamp(pp * 2 - 1), bb[1]]]), WHITE, 3, .95);
+    glowDot(a[0], a[1], 6, WHITE, pp);
+  }
+}
+
+function shot2(t, d) {
+  const cx = 470, top = 520, appear = easeOut(t / .5);
+  const P = (x, y) => [cx + x, top + y];
+  // torso silhouette with clenched fists
+  const body = smooth([P(-40, 310), P(-55, 180), P(-120, 130), P(-200, 160), P(-230, 260), P(-245, 420), P(-250, 560), P(-235, 640)]);
+  const body2 = smooth([P(40, 310), P(55, 180), P(120, 130), P(200, 160), P(230, 260), P(245, 420), P(250, 560), P(235, 640)]);
+  const torso = smooth([P(-160, 300), P(-150, 480), P(-120, 700), P(120, 700), P(150, 480), P(160, 300)]);
+  const shake = Math.sin(t * 50) * clamp(t / 3) * 2.5;
+  g.save(); g.translate(shake, 0);
+  stroke(circle(cx, top + 70, 85), CY, 5, appear);
+  stroke(body, CY, 5, appear); stroke(body2, CY, 5, appear); stroke(torso, CY, 4, appear * .7);
+  const clench = .85 + .15 * Math.sin(t * 9);
+  for (const sx of [-1, 1]) { const f = P(sx * 235, 680); stroke(circle(f[0], f[1], 38 * clench), CY, 5, appear); stroke(line([[f[0] - 20, f[1] - 8], [f[0] + 20, f[1] - 8]]), CY, 3, appear * .7); }
+  // beating heart
+  const period = .43, ph = ((t % period) / period);
+  const beat = 1 + .22 * Math.exp(-ph * 9) + .1 * Math.exp(-Math.max(0, ph - .3) * 12) * (ph > .3);
+  const hx = cx - 35, hy = top + 380, hs = 70 * beat;
+  const heart = new Path2D();
+  heart.moveTo(hx, hy + hs * .9);
+  heart.bezierCurveTo(hx - hs * 1.4, hy + hs * .1, hx - hs * .9, hy - hs * .9, hx, hy - hs * .35);
+  heart.bezierCurveTo(hx + hs * .9, hy - hs * .9, hx + hs * 1.4, hy + hs * .1, hx, hy + hs * .9);
+  radial(hx, hy, 230 * beat, RED, .35 * appear);
+  fill(heart, RED, .55 * appear); stroke(heart, RED, 6, appear);
+  // pulse waves rising
+  for (let k = 0; k < 12; k++) {
+    const lt = t - k * period; if (lt < 0 || lt > 1.6) continue; const pr = lt / 1.6;
+    stroke(circle(hx, hy - pr * 330, 60 + pr * 140, Math.PI * 1.15, Math.PI * 1.85), RED, 4, (1 - pr) * appear);
+  }
+  g.restore();
+  // pressure gauge
+  const gx = 850, gy = 700, gr = 150;
+  stroke(circle(gx, gy, gr, Math.PI, Math.PI * 1.62), CY, 8, appear);
+  stroke(circle(gx, gy, gr, Math.PI * 1.62, Math.PI * 2), RED, 10, appear);
+  for (let i = 0; i <= 10; i++) { const an = Math.PI + i / 10 * Math.PI; stroke(line([[gx + Math.cos(an) * (gr - 30), gy + Math.sin(an) * (gr - 30)], [gx + Math.cos(an) * (gr - 12), gy + Math.sin(an) * (gr - 12)]]), i > 6 ? RED : CY, 3, appear * .8); }
+  const nv = clamp(.15 + easeInOut((t - .5) / 3.5) * .8 + Math.sin(t * 25) * .03 * (t > 3), 0, .99);
+  const na = Math.PI + nv * Math.PI;
+  stroke(line([[gx, gy], [gx + Math.cos(na) * (gr - 25), gy + Math.sin(na) * (gr - 25)]]), nv > .62 ? RED : WHITE, 5, appear);
+  glowDot(gx, gy, 9, nv > .62 ? RED : CY, appear);
+  stroke(line([[gx - gr - 10, gy], [gx + gr + 10, gy]]), CY, 2, appear * .5);
+}
+
+function shot3(t, d) {
+  const z = easeInOut((t - .6) / 3.2);
+  const s = lerp(820, 1650, z);
+  const fx = lerp(-.02, AMY[0], z), fy = lerp(-.05, AMY[1], z);
+  const c = cam(540 - fx * s, 780 - fy * s, s);
+  drawHead(c, CY, 1, 5);
+  drawBrain(c, CY, 1, 4, CY, .5);
+  const ig = ease((t - 1.2) / 1.2);
+  const [ax, ay] = c.P(AMY[0], AMY[1]);
+  const pulse = 1 + .15 * Math.sin(t * 9);
+  const amy = new Path2D(); amy.ellipse(ax, ay, .045 * s * pulse, .026 * s * pulse, -.4, 0, TAU);
+  radial(ax, ay, .22 * s * pulse, RED, .5 * ig);
+  fill(amy, RED, .8 * ig); stroke(amy, ig > .1 ? RED : CY, 5, Math.max(.5, ig));
+  for (let k = 0; k < 8; k++) {
+    const lt = t - 1.5 - k * .8; if (lt < 0 || lt > 2.4) continue; const pr = lt / 2.4;
+    stroke(circle(ax, ay, .05 * s + pr * .35 * s), RED, 5 * (1 - pr) + 1, (1 - pr) * ig);
+  }
+}
+
+const BOLTS = (() => {
+  const r = rng(21), list = [];
+  for (let k = 0; k < 16; k++) {
+    const an = -Math.PI * (.05 + r() * 1.1) + (r() < .2 ? Math.PI * .1 : 0), len = .14 + r() * .2;
+    const end = [AMY[0] + Math.cos(an) * len * 1.2, AMY[1] + Math.sin(an) * len];
+    const pts = zigzag(AMY[0], AMY[1], end[0], end[1], 7, .025, r);
+    const branch = zigzag(pts[4][0], pts[4][1], pts[4][0] + (r() - .5) * .14, pts[4][1] - r() * .1, 4, .015, r);
+    list.push({ pts, branch, st: r() * 2.6, ph: r() * 10 });
+  }
+  return list;
+})();
+const SPIKES = (() => { const r = rng(31), l = []; for (let k = 0; k < 22; k++) l.push({ an: -Math.PI * (r() * 1.15) + .05, ph: r() * TAU, len: .08 + r() * .12 }); return l; })();
+function shot4(t, d) {
+  const s = 1050, c = cam(540 + .02 * s, 800 + .17 * s, s);
+  const hj = ease((t - .4) / 3);
+  const [px, py] = c.P(PFC[0], PFC[1]);
+  radial(px, py, .2 * s, CY, lerp(.55, .06, hj));
+  drawHead(c, CY, 1, 5);
+  drawBrain(c, CY, lerp(1, .55, hj), 4, RED, .25 + .5 * hj);
+  radial(...c.P(AMY[0], AMY[1]), .22 * s * (.6 + hj), RED, .38 * hj + .15);
+  for (const bo of BOLTS) {
+    const pr = easeOut((t - bo.st) / .7); if (pr <= 0) continue;
+    const flick = .55 + .45 * Math.abs(Math.sin(t * 17 + bo.ph));
+    const n = Math.max(2, Math.ceil(pr * bo.pts.length));
+    stroke(line(c.map(bo.pts.slice(0, n))), RED, 4, flick);
+    if (pr > .6) stroke(line(c.map(bo.branch)), RED, 2.5, flick * .8);
+  }
+  glowDot(...c.P(AMY[0], AMY[1]), 14, RED, 1);
+  // stress spikes outside skull
+  for (const sp of SPIKES) {
+    const k = ease((t - 1.2) / 1.5) * (.5 + .5 * Math.sin(t * 6 + sp.ph));
+    if (k <= 0) continue;
+    const base = [.0 + Math.cos(sp.an) * .47, -.06 + Math.sin(sp.an) * .56];
+    const tip = [base[0] + Math.cos(sp.an) * sp.len * k, base[1] + Math.sin(sp.an) * sp.len * k];
+    stroke(line(c.map([base, tip])), RED, 4, k);
+  }
+}
+
+const STORM = (() => { const r = rng(41), l = []; for (let i = 0; i < 40; i++) l.push({ an: r() * TAU, rr: r(), ph: r() * TAU }); return l; })();
+function shot5(t, d) {
+  const s = 1450, c = cam(540 + .02 * s, 760 + .21 * s, s);
+  drawBrain(c, CY, 1, 5, CY, .55);
+  const calm = easeInOut((t - 1.5) / 5);
+  const [ax, ay] = c.P(AMY[0], AMY[1]);
+  const sz = lerp(1, .25, calm);
+  radial(ax, ay, .25 * s * sz, RED, .6 * (1 - calm * .6));
+  for (const st of STORM) {
+    const rr = st.rr * .15 * s * sz, an = st.an + t * 2;
+    const p0 = [ax + Math.cos(an) * rr, ay + Math.sin(an) * rr];
+    stroke(line([p0, [p0[0] + Math.cos(an + st.ph) * 22 * sz, p0[1] + Math.sin(an + st.ph) * 22 * sz]]), RED, 3, (1 - calm * .85) * (.5 + .5 * Math.sin(t * 13 + st.ph)));
+  }
+  const [px, py] = c.P(PFC[0], PFC[1]);
+  const on = easeOut((t - .4) / 1);
+  radial(px, py, 220, CY, .5 * on);
+  const rs = 1 + .05 * Math.sin(t * 4);
+  stroke(circle(px, py, 70 * rs * on), WHITE, 7, on);
+  stroke(circle(px, py, 120 * rs * on), CY, 5, on * .9);
+  for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + t * .4; stroke(line([[px + Math.cos(an) * 135, py + Math.sin(an) * 135], [px + Math.cos(an) * 175, py + Math.sin(an) * 175]]), CY, 4, on); }
+  glowDot(px, py, 14, WHITE, on);
+  for (let k = 0; k < 10; k++) { // structured waves heading backward
+    const lt = t - 1 - k * .65; if (lt < 0 || lt > 2.6) continue; const pr = lt / 2.6;
+    stroke(circle(px, py, 140 + pr * .45 * s, Math.PI * .72, Math.PI * 1.28), CY, 5, (1 - pr) * on);
+  }
+}
+
+const NODES = (() => { const r = rng(51), l = []; for (let i = 0; i < 54; i++) { const an = r() * TAU, rr = 230 + r() * 260; l.push({ sx: 80 + r() * 920, sy: 280 + r() * 1000, fx: 540 + Math.cos(an) * rr, fy: 780 + Math.sin(an) * rr * 1.05, c: i % 3 === 0 ? GOLD : CY, d: r() * 1.2, ph: r() * TAU }); } return l; })();
+function shot6(t, d) {
+  const cx = 540, cy = 780;
+  const pos = NODES.map((n) => { const k = easeInOut((t - n.d * .4) / 3); return [lerp(n.sx, n.fx, k), lerp(n.sy, n.fy, k)]; });
+  const ap = easeOut(t / .6);
+  g.save();
+  for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++) {
+    const dd = Math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1]);
+    if (dd < 170) plain(line([pos[i], pos[j]]), NODES[i].c, 1.6, (1 - dd / 170) * .55 * ap);
+  }
+  g.restore();
+  const link = ease((t - 2.4) / 1.5);
+  NODES.forEach((n, i) => {
+    const [x, y] = pos[i];
+    if (link > 0) {
+      plain(line([[x, y], [lerp(x, cx, link), lerp(y, cy, link)]]), n.c, 1.4, .35);
+      const q = ((t * .5 + n.ph) % 1);
+      if (link >= 1) glowDot(lerp(x, cx, q), lerp(y, cy, q), 3, n.c, .8 * (1 - q));
+    }
+    stroke(circle(x, y, 11), n.c, 3, ap);
+    glowDot(x, y, 4, n.c, ap * (.6 + .4 * Math.sin(t * 3 + n.ph)));
+  });
+  const sh = easeOut((t - 2.8) / 1.2);
+  if (sh > 0) {
+    const S = 150 * (.7 + .3 * sh) * (1 + .03 * Math.sin(t * 3));
+    const shield = new Path2D();
+    shield.moveTo(cx, cy - S); shield.quadraticCurveTo(cx + S * .55, cy - S * .7, cx + S * .9, cy - S * .75);
+    shield.quadraticCurveTo(cx + S * .95, cy + S * .45, cx, cy + S * 1.1);
+    shield.quadraticCurveTo(cx - S * .95, cy + S * .45, cx - S * .9, cy - S * .75);
+    shield.quadraticCurveTo(cx - S * .55, cy - S * .7, cx, cy - S); shield.closePath();
+    radial(cx, cy, S * 2.4, CY, .4 * sh);
+    fill(shield, '#001a22', .85 * sh);
+    stroke(shield, CY, 7, sh);
+    frontBrain(cx, cy + 5, S * .95, CY, GOLD, sh, 3.5);
+  }
+}
+
+function shot7(t, d) {
+  const ap = easeOut(t / .5);
+  stroke(line([[540, 230], [540, 1260]]), WHITE, 2, ap * .6);
+  floorLine(ap * .6, CY, FLOOR);
+  // left — agitation grows
+  const grow = ease(t / 7);
+  const r = rng(Math.floor(t * 12) + 7);
+  for (let i = 0; i < 20 + grow * 70; i++) {
+    const an = r() * TAU, rr = 80 + r() * (120 + grow * 260);
+    const x = 270 + Math.cos(an) * rr * .9, y = 860 + Math.sin(an) * rr;
+    if (x > 525 || x < 15) continue;
+    stroke(line(zigzag(x, y, x + (r() - .5) * 50, y + (r() - .5) * 50, 3, 8, r)), RED, 2.5, (.4 + .6 * r()) * ap);
+  }
+  const jit = Math.sin(t * 31) * 4;
+  const f = figure(270 + jit, FLOOR, 360, RED, { a: ap, lean: .1, aL: -2.6 + Math.sin(t * 9) * .2, bL: -.3, aR: 2.6 - Math.sin(t * 9 + 1) * .2, bR: .3 });
+  for (let k = 0; k < 4; k++) { const pr = ((t * 1.6 + k / 4) % 1); stroke(circle(f.head[0], f.head[1], 50 + pr * 110, -Math.PI * .25, Math.PI * .25), RED, 3, (1 - pr) * ap); }
+  const lw = []; for (let i = 0; i <= 60; i++) { const x = 40 + i * 7.5; lw.push([x, 470 + (r() - .5) * (20 + grow * 140)]); }
+  stroke(line(lw), RED, 3, ap);
+  // right — calm heartbeat
+  figure(810, FLOOR, 360, CY, { a: ap, aL: -.18, aR: .18 });
+  const amp = lerp(70, 18, easeInOut(t / 7)), fr = lerp(3.2, 1.1, easeInOut(t / 7));
+  const sw = []; for (let i = 0; i <= 80; i++) { const x = 560 + i * 6; sw.push([x, 470 + Math.sin(i * .09 * fr - t * 4) * amp]); }
+  stroke(smooth(sw), CY, 4, ap);
+  radial(810, 860, 260, CY, .15 * ap);
+}
+
+function shot8(t, d) {
+  const cx = 540, ap = easeOut(t / .5);
+  const prog = clamp((t - .8) / 6);
+  const f = figure(cx, FLOOR, 400, CY, { a: ap, aL: -.15, aR: .15 });
+  floorLine(ap * .7);
+  const ry = 860, R = 360;
+  stroke(circle(cx, ry, R), CY, 3, ap * .25);
+  if (prog > 0) stroke(circle(cx, ry, R, -Math.PI / 2, -Math.PI / 2 + prog * TAU), CY, 9, ap);
+  for (let i = 0; i < 6; i++) {
+    const an = -Math.PI / 2 + (i + 1) / 6 * TAU, lit = prog >= (i + 1) / 6 - .001;
+    const p0 = [cx + Math.cos(an) * (R - 30), ry + Math.sin(an) * (R - 30)], p1 = [cx + Math.cos(an) * (R + 30), ry + Math.sin(an) * (R + 30)];
+    stroke(line([p0, p1]), lit ? WHITE : CY, lit ? 6 : 3, lit ? 1 : .4 * ap);
+  }
+  if (prog > 0 && prog < 1) { const an = -Math.PI / 2 + prog * TAU; glowDot(cx + Math.cos(an) * R, ry + Math.sin(an) * R, 12, WHITE, 1); }
+  const done = ease((t - 6.8) / .6);
+  if (done > 0) stroke(circle(cx, ry, R + done * 60), WHITE, 4, (1 - done) * 1);
+  // breath particles spiralling into chest
+  const r = rng(61);
+  for (let i = 0; i < 46; i++) {
+    const off = r(), an0 = r() * TAU, sp = .22 + r() * .12;
+    const q = ((t * sp + off) % 1); const rr = 420 * (1 - easeIn(q));
+    const an = an0 + q * 2.2;
+    glowDot(f.chest[0] + Math.cos(an) * rr, f.chest[1] + Math.sin(an) * rr * .9, 3, CY, ap * Math.sin(q * Math.PI) * .9);
+  }
+  const breath = .5 - .5 * Math.cos(t / 8 * TAU);
+  radial(f.chest[0], f.chest[1], 90 + breath * 60, CY, .4 * ap);
+  const clarity = ease((t - 1) / 6);
+  radial(f.head[0], f.head[1], 60 + clarity * 80, CY, .15 + clarity * .3);
+  stroke(circle(f.head[0], f.head[1], 36 + clarity * 6), WHITE, 3 + clarity * 2, clarity);
+}
+function easeIn(x) { x = clamp(x); return x * x; }
+
+function shot9(t, d) {
+  const ap = easeOut(t / .5);
+  const L = 330, R = 750;
+  for (const x of [L, R]) {
+    stroke(line([[x, 240], [x, 1280]]), CY, 5, ap);
+    for (let y = 260; y <= 1260; y += 50) { const dir = x === L ? 1 : -1; stroke(line([[x, y], [x + dir * (y % 200 === 60 ? 32 : 16), y]]), CY, 2, ap * .6); }
+  }
+  // red erratic node
+  const r = rng(Math.floor(t * 9) + 3);
+  const rx = 615 + Math.sin(t * 11) * 14 + (r() - .5) * 10, ry0 = 760 + Math.cos(t * 13) * 12 + (r() - .5) * 10;
+  for (let k = 0; k < 10; k++) { const lt = t - k * .8; if (lt < 0 || lt > 1.8) continue; const pr = lt / 1.8; stroke(circle(rx, ry0, 30 + pr * 150), RED, 3, (1 - pr) ** 2 * ap * .9); }
+  stroke(circle(rx, ry0, 22), RED, 4, ap); glowDot(rx, ry0, 7, RED, ap);
+  // cyan calm node steps past
+  const m = easeInOut((t - .6) / 7.5);
+  const cy = lerp(1230, 330, m), cx = 540 - 90 * Math.sin(clamp((cy - 1150) / (380 - 1150)) * Math.PI);
+  for (let i = 1; i <= 12; i++) { const k = clamp(m - i * .018); const yy = lerp(1230, 330, k), xx = 540 - 90 * Math.sin(clamp((yy - 1150) / (380 - 1150)) * Math.PI); glowDot(xx, yy, 5, CY, ap * (1 - i / 12) * .5); }
+  radial(cx, cy, 160, CY, .35 * ap);
+  stroke(circle(cx, cy, 70 + 4 * Math.sin(t * 3)), CY, 2.5, ap * .6);
+  stroke(circle(cx, cy, 38), CY, 6, ap); glowDot(cx, cy, 13, WHITE, ap);
+}
+
+const SPARKS = (() => { const r = rng(71), l = []; for (let i = 0; i < 26; i++) l.push({ st: .6 + r() * 6.4, an: r() * TAU, sp: 520 + r() * 260, dev: (r() - .5) * 1.2 }); return l; })();
+function shot10(t, d) {
+  const ap = easeOut(t / .6), hy = 1240, cx = 540;
+  stroke(line([[0, hy], [W, hy]]), CY, 4, ap);
+  radial(cx, hy, 600, CY, .25 * ap);
+  const rise = easeOut(t / 1.4), s = 1;
+  const top = lerp(hy - 300, hy - 840, rise);
+  const P = (x, y) => [cx + x, top + y];
+  const body = smooth([P(-40, 175), P(-60, 190), P(-150, 215), P(-175, 300), P(-185, 470), P(-160, 520), P(-140, 330), P(-120, 450), P(-115, 640), P(-75, 840), P(-25, 840), P(0, 600),
+    P(25, 840), P(75, 840), P(115, 640), P(120, 450), P(140, 330), P(160, 520), P(185, 470), P(175, 300), P(150, 215), P(60, 190), P(40, 175)]);
+  g.save(); g.beginPath(); g.rect(0, 0, W, hy); g.clip();
+  fill(body, '#00121a', .9 * ap); stroke(body, CY, 5, ap);
+  stroke(circle(cx, top + 95, 90), CY, 5, ap);
+  const shine = .75 + .25 * Math.sin(t * 2.5);
+  radial(cx, top + 95, 150, GOLD, .25 * ap * shine);
+  frontBrain(cx, top + 95, 120, CY, GOLD, ap * shine, 3);
+  g.restore();
+  // aura ring
+  const ac = [cx, top + 420], arx = 330, ary = 520;
+  const aura = new Path2D(); aura.ellipse(ac[0], ac[1], arx, ary, 0, 0, TAU);
+  stroke(aura, CY, 4, ap * (.65 + .2 * Math.sin(t * 3)));
+  for (const sp of SPARKS) {
+    const lt = t - sp.st; if (lt < 0) continue;
+    const ux = Math.cos(sp.an), uy = Math.sin(sp.an);
+    const hitR = 1 / Math.sqrt((ux / arx) ** 2 + (uy / ary) ** 2); // distance from centre to ring along direction
+    const R0 = hitR + 520, th = (R0 - hitR) / sp.sp;
+    let x, y, a = 1;
+    if (lt < th) { const rr = R0 - sp.sp * lt; x = ac[0] + ux * rr; y = ac[1] + uy * rr; }
+    else {
+      const lt2 = lt - th, an2 = sp.an + sp.dev, rr = hitR + sp.sp * .7 * lt2;
+      x = ac[0] + ux * hitR + Math.cos(an2) * sp.sp * .7 * lt2; y = ac[1] + uy * hitR + Math.sin(an2) * sp.sp * .7 * lt2; a = 1 - lt2 / .9;
+      if (lt2 < .25) glowDot(ac[0] + ux * hitR, ac[1] + uy * hitR, 10 * (1 - lt2 / .25), WHITE, 1);
+    }
+    if (a > 0) glowDot(x, y, 5, RED, a * ap);
+  }
+}
+
+function shot11(t, d) {
+  const ap = easeOut(t / .6) * (1 - ease((t - 5.4) / .6) * .0);
+  const cx = 540, beamY = 820;
+  const tilt = .14 * Math.exp(-t * .8) * Math.sin(t * 3.2);
+  // post & base
+  stroke(line([[cx, beamY], [cx, 1200]]), CY, 6, ap);
+  stroke(line([[cx - 170, 1200], [cx + 170, 1200]]), CY, 6, ap);
+  stroke(line([[cx - 110, 1200], [cx, 1130], [cx + 110, 1200]]), CY, 3, ap * .6);
+  // beam & pans
+  const bx = Math.cos(tilt) * 300, by = Math.sin(tilt) * 300;
+  stroke(line([[cx - bx, beamY - by], [cx + bx, beamY + by]]), CY, 6, ap);
+  for (const sgn of [-1, 1]) {
+    const px = cx + sgn * bx, py = beamY + sgn * by;
+    stroke(line([[px, py], [px - 80, py + 190]]), CY, 2.5, ap * .8); stroke(line([[px, py], [px + 80, py + 190]]), CY, 2.5, ap * .8);
+    stroke(circle(px, py + 170, 110, Math.PI * .15, Math.PI * .85), CY, 5, ap);
+    glowDot(px, py, 6, WHITE, ap);
+  }
+  glowDot(cx, beamY, 12, WHITE, ap);
+  // brain on top
+  const by0 = 620 + Math.sin(t * 2) * 6;
+  radial(cx, by0, 330, CY, .3 * ap);
+  frontBrain(cx, by0, 330, CY, CY, ap, 5);
+  stroke(line([[cx, by0 - 130], [cx, by0 + 110]]), CY, 3, ap * .7);
+  const r = rng(81);
+  for (let i = 0; i < 24; i++) {
+    const an = r() * TAU, rr = 120 + r() * 120, ph = r() * TAU, f = .5 + .5 * Math.sin(t * 6 + ph);
+    glowDot(cx + Math.cos(an + t * .3) * rr, by0 + Math.sin(an + t * .3) * rr * .7, 3, WHITE, ap * f ** 3);
+  }
+  // share arrow pulse
+  const pz = 1 + .12 * Math.max(0, Math.sin(t * 4));
+  const ax = 900, ay = 380;
+  g.save(); g.translate(ax, ay); g.scale(pz, pz); g.translate(-ax, -ay);
+  const arr = new Path2D(); arr.moveTo(ax - 50, ay + 40); arr.quadraticCurveTo(ax - 40, ay - 20, ax + 25, ay - 22);
+  arr.moveTo(ax + 5, ay - 48); arr.lineTo(ax + 40, ay - 22); arr.lineTo(ax + 5, ay + 4);
+  stroke(arr, CY, 6, ap * (.7 + .3 * Math.sin(t * 4)));
+  stroke(circle(ax, ay, 85), CY, 2, ap * .4 * (pz - .9) * 4);
+  g.restore();
+}
+
+const SHOT_FN = [shot1, shot2, shot3, shot4, shot5, shot6, shot7, shot8, shot9, shot10, shot11];
+
+// ================= TEXT OVERLAY (only with ?text=1)
+const FONT = 'Vazirmatn';
+function fitFont(ctx, txt, weight, size, maxW) { let s = size; ctx.font = `${weight} ${s}px ${FONT}`; while (ctx.measureText(txt).width > maxW && s > 20) { s -= 1; ctx.font = `${weight} ${s}px ${FONT}`; } return s; }
+function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function drawText(t) {
+  const c = out; c.save(); c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  // title
+  fitFont(c, TITLE, 900, 54, 960);
+  c.shadowColor = CY; c.shadowBlur = 24; c.fillStyle = WHITE; c.globalAlpha = 1;
+  c.fillText(TITLE, W / 2, 165);
+  c.shadowBlur = 0;
+  c.strokeStyle = CY; c.globalAlpha = .7; c.lineWidth = 3; c.beginPath(); c.moveTo(W / 2 - 200, 215); c.lineTo(W / 2 + 200, 215); c.stroke();
+  // labels
+  for (const [si, txt, x, y, col] of LABELS) {
+    const [a, bb] = SHOTS[si];
+    const k = ease((t - a - .35) / .4) * ease((bb - t - .1) / .3);
+    if (k <= 0) continue;
+    const sz = fitFont(c, txt, 700, 44, 480);
+    const w = c.measureText(txt).width + 54, h = sz + 30, yy = y + (1 - k) * 18;
+    c.globalAlpha = k * .78; c.fillStyle = '#00080e'; rrect(c, x - w / 2, yy - h / 2, w, h, h / 2); c.fill();
+    c.globalAlpha = k; c.strokeStyle = col; c.lineWidth = 3; c.shadowColor = col; c.shadowBlur = 18; c.stroke();
+    c.shadowBlur = 12; c.fillStyle = WHITE; c.fillText(txt, x, yy + 2); c.shadowBlur = 0;
+  }
+  // subtitles (safe zone: lower 30%)
+  const cue = CUES.find((q) => t >= q[0] && t < q[1]);
+  if (cue) {
+    const k = ease((t - cue[0]) / .15) * ease((cue[1] - t) / .12 + (cue[1] >= 80 ? 1 : 0));
+    const s1 = fitFont(c, cue[2], 700, 50, 920), s2 = fitFont(c, cue[3], 700, 50, 920);
+    const bw = 1000, bh = 210, by = 1440;
+    c.globalAlpha = .72 * k; c.fillStyle = '#000a12'; rrect(c, W / 2 - bw / 2, by - bh / 2, bw, bh, 34); c.fill();
+    c.globalAlpha = k; c.strokeStyle = CY; c.lineWidth = 3; c.shadowColor = CY; c.shadowBlur = 16; c.stroke(); c.shadowBlur = 0;
+    c.shadowColor = '#000'; c.shadowBlur = 8;
+    c.font = `700 ${s1}px ${FONT}`; c.fillStyle = '#FFFFFF'; c.fillText(cue[2], W / 2, by - 44);
+    c.font = `700 ${s2}px ${FONT}`; c.fillStyle = '#FFD700'; c.fillText(cue[3], W / 2, by + 46);
+  }
+  c.restore();
+}
+
+// ================= RENDER
+function renderFrame(i) {
+  const t = i / FPS;
+  out.globalCompositeOperation = 'source-over'; out.globalAlpha = 1;
+  out.fillStyle = '#000208'; out.fillRect(0, 0, W, H);
+  drawStars(t);
+  g.clearRect(0, 0, W, H);
+  const X = .4; // half crossfade
+  SHOTS.forEach(([a, b], k) => {
+    const lo = k === 0 ? -1 : a - X, hi = k === SHOTS.length - 1 ? DUR + 1 : b + X;
+    if (t < lo || t > hi) return;
+    SA = (k === 0 ? 1 : ease((t - lo) / (2 * X))) * (k === SHOTS.length - 1 ? 1 : ease((hi - t) / (2 * X)));
+    if (SA <= 0) return;
+    g.save(); SHOT_FN[k](t - a, b - a); g.restore();
+  });
+  SA = 1;
+  out.drawImage(sc, 0, 0);
+  // bloom (After Effects-like glow)
+  bx1.clearRect(0, 0, b1.width, b1.height); bx1.filter = 'blur(5px)'; bx1.drawImage(sc, 0, 0, b1.width, b1.height);
+  bx2.clearRect(0, 0, b2.width, b2.height); bx2.filter = 'blur(5px)'; bx2.drawImage(sc, 0, 0, b2.width, b2.height);
+  out.globalCompositeOperation = 'lighter';
+  out.globalAlpha = .85; out.drawImage(b1, 0, 0, W, H);
+  out.globalAlpha = .7; out.drawImage(b2, 0, 0, W, H);
+  out.globalCompositeOperation = 'source-over'; out.globalAlpha = 1;
+  // gentle vignette
+  const vg = out.createRadialGradient(W / 2, H * .42, H * .3, W / 2, H * .45, H * .75);
+  vg.addColorStop(0, 'rgba(0,2,8,0)'); vg.addColorStop(1, 'rgba(0,2,8,0.65)');
+  out.fillStyle = vg; out.fillRect(0, 0, W, H);
+  if (TEXT) drawText(t);
+}
+window.renderFrame = renderFrame;
+window.ready = document.fonts.load(`700 40px ${FONT}`).then(() => document.fonts.load(`900 40px ${FONT}`)).then(() => document.fonts.ready).then(() => { renderFrame(0); return true; });
+</script>
+</body>
+</html>
