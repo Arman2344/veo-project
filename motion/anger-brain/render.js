@@ -1,4 +1,4 @@
-// Renders scene.html (1080x1920, 80s, 30fps) to MP4 and muxes the soundtrack.
+// Renders scene.html (1080x1920, length from data.js, 30fps) to MP4 and muxes final_mix.wav (voice + music).
 // Usage:
 //   node render.js                 -> anger-brain-clean.mp4  (no text, for CapCut)
 //   node render.js --text          -> anger-brain-subtitled.mp4 (title, labels, subtitles burned in)
@@ -43,9 +43,9 @@ if (args.includes('--srt')) {
   const out = path.join(__dirname, TEXT ? 'anger-brain-subtitled.mp4' : 'anger-brain-clean.mp4');
   const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error',
     '-f', 'image2pipe', '-framerate', '30', '-c:v', 'mjpeg', '-i', '-',
-    '-i', path.join(__dirname, 'soundtrack.wav'),
+    '-i', path.join(__dirname, 'final_mix.wav'),
     '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '21', '-preset', 'medium',
-    '-profile:v', 'high', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
+    '-profile:v', 'high', '-c:a', 'aac', '-b:a', '256k', '-shortest', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
   const t0 = Date.now();
   for (let i = 0; i < frames; i++) {
     const buf = await grab(i);
