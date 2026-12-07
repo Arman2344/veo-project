@@ -1,0 +1,206 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// «از فکر تا عمل» — YouTube Short, 1080x1920, 30fps, 42s
+// Structure: Hook → Problem → Brain insight → 3 steps → 5-second countdown → CTA
+const W=1080,H=1920,FPS=30,DURATION=42;
+window.FRAMES=FPS*DURATION;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296;};}
+const R=rng(77);
+const lerp=(a,b,t)=>a+(b-a)*t,clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const easeO=t=>1-Math.pow(1-t,3),easeIO=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const back=t=>{const c=1.70158;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);};
+const seg=(t,a,b)=>clamp((t-a)/(b-a));
+const win=(t,a,b,f=.35)=>clamp(seg(t,a,a+f))*(1-clamp(seg(t,b-f,b)));
+
+const fonts=[['V9','Vazirmatn-Black.ttf'],['V7','Vazirmatn-Bold.ttf'],['V5','Vazirmatn-Medium.ttf']];
+window.ready=Promise.all(fonts.map(([n,f])=>new FontFace(n,`url(${f})`).load().then(ff=>document.fonts.add(ff))));
+
+// ---------- palette ----------
+const GOLD='255,196,60',CYAN='60,220,255',RED='255,70,90',GREEN='70,235,150',VIOLET='150,100,255';
+
+// ---------- helpers ----------
+function glow(x,y,r,col,a){const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(${col},${a})`);g.addColorStop(1,`rgba(${col},0)`);ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();}
+function txt(s,x,y,size,{font='V9',col='#fff',a=1,scale=1,shadow=GOLD,blur=0,align='center',maxW=960}={}){
+  if(a<=0)return;
+  ctx.save();ctx.globalAlpha=clamp(a);ctx.translate(x,y);ctx.scale(scale,scale);
+  ctx.direction='rtl';ctx.textAlign=align;ctx.textBaseline='middle';
+  ctx.font=`${size}px ${font}`;
+  let w=ctx.measureText(s).width;if(w>maxW){ctx.font=`${size*maxW/w}px ${font}`;}
+  if(blur){ctx.shadowColor=`rgba(${shadow},.9)`;ctx.shadowBlur=blur;}
+  ctx.fillStyle=col;ctx.fillText(s,0,0);ctx.restore();
+}
+// word-by-word reveal (RTL): words appear one at a time
+function reveal(words,x,y,size,t0,t,{step=.18,col='#fff',hi=-1,hiCol=`rgb(${GOLD})`,font='V9',a=1}={}){
+  ctx.save();ctx.font=`${size}px ${font}`;ctx.direction='rtl';
+  const sp=size*.28,ws=words.map(w=>ctx.measureText(w).width);
+  let total=ws.reduce((p,c)=>p+c,0)+sp*(words.length-1);
+  let k=Math.min(1,900/total);ctx.restore();
+  let cx=x+total*k/2;
+  words.forEach((w,i)=>{
+    const p=seg(t,t0+i*step,t0+i*step+.35);
+    if(p>0){const wx=cx-ws[i]*k/2;
+      txt(w,wx,y+(1-easeO(p))*40,size*k,{a:p*a,col:i===hi?hiCol:col,scale:lerp(.85,1,back(p)),font,blur:i===hi?30:0});}
+    cx-=ws[i]*k+sp*k;
+  });
+}
+
+// background particles
+const dust=Array.from({length:160},()=>({x:R()*W,y:R()*H,z:.3+R()*.7,p:R()*7}));
+function background(t,col1,col2){
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,col1);g.addColorStop(1,col2);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+  for(const d of dust){const y=((d.y-t*30*d.z)%H+H)%H;ctx.fillStyle=`rgba(255,255,255,${.12+.25*d.z*(.5+.5*Math.sin(t*2+d.p))})`;ctx.fillRect(d.x+Math.sin(t*.5+d.p)*10,y,2*d.z+.5,2*d.z+.5);}
+  ctx.globalCompositeOperation='source-over';
+}
+
+// ---------- brain drawing ----------
+const brainPath=new Path2D('M0,-170 C-60,-200 -140,-190 -175,-130 C-230,-120 -250,-50 -225,0 C-255,50 -225,120 -165,130 C-140,180 -70,190 -30,160 C-10,175 10,175 30,160 C70,190 140,180 165,130 C225,120 255,50 225,0 C250,-50 230,-120 175,-130 C140,-190 60,-200 0,-170 Z');
+const folds=[ 'M-150,-90 C-110,-60 -120,-20 -80,0 C-40,20 -70,60 -30,80','M-190,20 C-150,10 -140,60 -100,60','M-110,-150 C-80,-110 -40,-130 -20,-90','M150,-90 C110,-60 120,-20 80,0 C40,20 70,60 30,80','M190,20 C150,10 140,60 100,60','M110,-150 C80,-110 40,-130 20,-90','M0,-165 C10,-80 -10,0 0,155'].map(p=>new Path2D(p));
+function brain(x,y,s,t,{col=CYAN,amyg=0,spark=0,a=1}={}){
+  ctx.save();ctx.globalAlpha=a;ctx.translate(x,y);ctx.scale(s,s);
+  glow(0,0,330,col,.18);
+  ctx.fillStyle=`rgba(${col},.10)`;ctx.fill(brainPath);
+  ctx.lineWidth=7;ctx.strokeStyle=`rgba(${col},.95)`;ctx.shadowColor=`rgba(${col},1)`;ctx.shadowBlur=30;ctx.stroke(brainPath);
+  ctx.lineWidth=4;ctx.strokeStyle=`rgba(${col},.6)`;folds.forEach(f=>ctx.stroke(f));
+  ctx.shadowBlur=0;
+  if(amyg>0){const pu=.6+.4*Math.sin(t*14);glow(-55,70,110*amyg,RED,.9*pu*amyg);glow(55,70,110*amyg,RED,.9*pu*amyg);}
+  if(spark>0){ // neural sparks travelling along folds
+    for(let i=0;i<14;i++){const ang=i/14*Math.PI*2+t*1.3,r=120+60*Math.sin(t*3+i);glow(Math.cos(ang)*r,Math.sin(ang)*r*.8,26,GOLD,.9*spark);}
+  }
+  ctx.restore();
+}
+function cloud(x,y,s,a,col='255,255,255'){
+  ctx.save();ctx.globalAlpha=a;ctx.translate(x,y);ctx.scale(s,s);
+  ctx.fillStyle='#1c1638';ctx.strokeStyle=`rgba(${col},.85)`;ctx.lineWidth=10;
+  ctx.beginPath();[[-60,0,50],[0,-25,62],[60,0,50],[25,25,45],[-25,25,45]].forEach(([cx,cy,r])=>{ctx.moveTo(cx+r,cy);ctx.arc(cx,cy,r,0,7);});
+  ctx.stroke();ctx.fill();ctx.restore();
+}
+function footstep(x,y,s,a,flip){
+  ctx.save();ctx.globalAlpha=a;ctx.translate(x,y);ctx.scale(flip?-s:s,s);ctx.fillStyle=`rgb(${GREEN})`;ctx.shadowColor=`rgba(${GREEN},1)`;ctx.shadowBlur=25;
+  ctx.beginPath();ctx.ellipse(0,0,22,38,-.15,0,7);ctx.fill();
+  [[-14,-50,9],[0,-56,8],[13,-52,7],[23,-44,6]].forEach(([cx,cy,r])=>{ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();});
+  ctx.restore();
+}
+function progress(t){ // top progress bar — keeps retention
+  ctx.fillStyle='rgba(255,255,255,.15)';ctx.fillRect(60,70,W-120,8);
+  const g=ctx.createLinearGradient(60,0,W-60,0);g.addColorStop(0,`rgb(${CYAN})`);g.addColorStop(1,`rgb(${GOLD})`);
+  ctx.fillStyle=g;ctx.fillRect(W-60-(W-120)*t/DURATION,70,(W-120)*t/DURATION,8);
+}
+function flash(t,at,d=.25){const p=seg(t,at,at+d);if(p>0&&p<1){ctx.fillStyle=`rgba(255,255,255,${(1-p)*.55})`;ctx.fillRect(0,0,W,H);}}
+function shake(t,at,d=.4,amp=14){const p=seg(t,at,at+d);if(p>0&&p<1){ctx.translate(Math.sin(t*90)*amp*(1-p),Math.cos(t*77)*amp*(1-p));}}
+
+// ---------- scenes ----------
+function sceneHook(t){ // 0–5
+  background(t,'#07041a','#120626');
+  const thoughts=['کسب‌وکار','ورزش','کتاب','زبان جدید','کانال یوتیوب','رژیم'];
+  thoughts.forEach((s,i)=>{const p=seg(t,.1+i*.12,.6+i*.12);const ang=i/6*Math.PI*2+t*.4;const r=lerp(0,330,easeO(p));
+    const x=W/2+Math.cos(ang)*r*1.05,y=1020+Math.sin(ang)*r;cloud(x,y,1.35,p*.9*(1-seg(t,3.6,4.4)));txt(s,x,y+4,46,{font:'V7',a:p*(1-seg(t,3.6,4.4)),maxW:190});});
+  brain(W/2,1020,.8+.03*Math.sin(t*4),t,{col:VIOLET,a:seg(t,0,.5)});
+  reveal(['چرا','ایده‌هایت'],W/2,330,120,.2,t,{step:.22});
+  reveal(['هیچ‌وقت','عملی','نمی‌شوند؟'],W/2,480,120,.7,t,{step:.22,hi:1});
+  // crossing-out thoughts
+  const x=seg(t,3.2,3.7);if(x>0){ctx.strokeStyle=`rgba(${RED},${1-seg(t,4.3,5)})`;ctx.lineWidth=16;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(W/2-360,1480);ctx.lineTo(W/2-360+720*easeO(x),1480);ctx.stroke();
+    txt('فقط در ذهن می‌مانند…',W/2,1570,72,{font:'V7',col:`rgb(${RED})`,a:x*(1-seg(t,4.4,5))});}
+}
+function sceneProblem(t){ // 5–11
+  const lt=t-5;background(t,'#0a0a1e','#1a0b1a');
+  // spinning loop: think → plan → think
+  const ang=lt*2.2;ctx.save();ctx.translate(W/2,900);
+  ctx.strokeStyle=`rgba(${CYAN},.35)`;ctx.lineWidth=10;ctx.setLineDash([30,24]);ctx.lineDashOffset=-lt*120;ctx.beginPath();ctx.arc(0,0,280,0,7);ctx.stroke();ctx.setLineDash([]);
+  ['فکر','برنامه','تحقیق','باز هم فکر'].forEach((s,i)=>{const a=ang+i*Math.PI/2;const x=Math.cos(a)*280,y=Math.sin(a)*280;glow(x,y,120,CYAN,.25);txt(s,x,y,52,{font:'V7',a:seg(lt,.2+i*.15,.6+i*.15)});});
+  ctx.restore();
+  txt('🔄',W/2,900,140,{a:seg(lt,.3,.8)});
+  reveal(['فکر','کردن'],W/2,330,110,.1,lt,{});
+  reveal(['حسِ','پیشرفت','می‌دهد…'],W/2,470,110,.5,lt,{hi:1});
+  const p=seg(lt,2.8,3.3);
+  reveal(['ولی','هنوز','یک','قدم','هم'],W/2,1360,84,2.8,lt,{step:.12,font:'V7'});
+  reveal(['برنداشته‌ای!'],W/2,1490,110,3.5,lt,{hi:0,hiCol:`rgb(${RED})`});
+  if(p>0){ctx.save();shake(t,8.6);ctx.restore();}
+}
+function sceneBrain(t){ // 11–19
+  const lt=t-11;background(t,'#13040a','#060312');
+  ctx.save();shake(t,13.2,.5,18);
+  brain(W/2,920,lerp(.7,1.25,easeO(seg(lt,0,1))),t,{col:CYAN,amyg:seg(lt,2,2.6)});
+  ctx.restore();
+  reveal(['مغزِ','تو','کارِ'],W/2,300,100,.1,lt,{});
+  reveal(['بزرگ','و','مبهم'],W/2,430,120,.5,lt,{hi:0,hiCol:`rgb(${RED})`});
+  reveal(['را','تهدید','می‌بیند'],W/2,560,100,1.1,lt,{hi:1,hiCol:`rgb(${RED})`});
+  const pa=seg(lt,2.4,2.9);
+  if(pa>0){ctx.strokeStyle=`rgba(${RED},${pa})`;ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(W/2+70,1010);ctx.lineTo(W/2+260,1240);ctx.stroke();
+    txt('سیستم هشدار مغز',W/2+250,1290,48,{font:'V7',col:`rgb(${RED})`,a:pa});}
+  reveal(['پس','عقب','می‌کشد…'],W/2,1460,96,3.6,lt,{font:'V7'});
+  reveal(['و','تو','می‌گویی:','«فردا»'],W/2,1600,110,4.6,lt,{hi:3});
+  // "tomorrow" calendar pages flying away
+  for(let i=0;i<6;i++){const p=seg(lt,5.5+i*.3,7.6+i*.3);if(p<=0||p>=1)continue;
+    ctx.save();ctx.globalAlpha=1-p;ctx.translate(lerp(W/2+(i-2.5)*60,W/2+(i%2?1:-1)*620,p),lerp(1760,1960,p));ctx.rotate(p*3*(i%2?1:-1));
+    ctx.fillStyle='#fff';ctx.fillRect(-60,-70,120,140);ctx.fillStyle=`rgb(${RED})`;ctx.fillRect(-60,-70,120,34);
+    ctx.restore();txt('فردا',lerp(W/2+(i-2.5)*60,W/2+(i%2?1:-1)*620,p),lerp(1775,1975,p),34,{font:'V9',col:'#222',a:1-p});}
+}
+const steps=[
+  {n:'۱',t:'بنویسش',d:'فکر روی کاغذ = نیمی از راه',col:CYAN,icon:'✍️'},
+  {n:'۲',t:'کوچکش کن',d:'اولین قدمِ فقط ۲ دقیقه‌ای',col:GOLD,icon:'🧩'},
+  {n:'۳',t:'زمانش را ببند',d:'«اگر ساعت ۸ شد ← شروع می‌کنم»',col:GREEN,icon:'⏰'},
+];
+function sceneSteps(t){ // 19–33
+  const lt=t-19;background(t,'#03101a','#0a0620');
+  txt('از فکر تا عمل',W/2,230,120,{a:seg(lt,0,.4),scale:lerp(1.3,1,easeO(seg(lt,0,.5))),blur:40});
+  txt('در ۳ قدم',W/2,360,72,{font:'V7',col:`rgb(${GOLD})`,a:seg(lt,.3,.7)});
+  // path of footsteps from cloud (top) to flag (bottom)
+  cloud(W/2+400,520,.8,seg(lt,.2,.6));
+  for(let i=0;i<10;i++){const p=seg(lt,1+i*1.2,1.4+i*1.2);const y=600+i*125;const x=W/2+405+(i%2?28:-28);footstep(x,y,.7,p*.9,i%2);}
+  steps.forEach((s,i)=>{
+    const a0=1+i*4.2,p=seg(lt,a0,a0+.5),act=win(lt,a0,a0+4.2,.3)>0?1:.45;
+    if(p<=0)return;const y=640+i*360,x=W/2-90;
+    ctx.save();ctx.globalAlpha=p;ctx.translate((1-back(p))*-300,0);
+    ctx.fillStyle=`rgba(${s.col},${.10*act+.04})`;ctx.strokeStyle=`rgba(${s.col},${.9*act})`;ctx.lineWidth=5;
+    ctx.beginPath();ctx.roundRect(x-370,y-140,740,280,40);ctx.fill();ctx.stroke();
+    glow(x+280,y,130,s.col,.5*act);
+    ctx.restore();
+    txt(s.n,x+280+(1-back(p))*-300,y,150,{col:`rgb(${s.col})`,a:p,blur:30,shadow:s.col});
+    txt(s.t,x+(1-back(p))*-300+190,y-45,76,{a:p*(.5+.5*act),align:'right',maxW:460});
+    txt(s.d,x+(1-back(p))*-300+190,y+55,38,{font:'V5',col:'#dde',a:p*(.5+.5*act),align:'right',maxW:470});
+    txt(s.icon,x-305+(1-back(p))*-300,y,90,{a:p});
+  });
+  if(lt>13.2){ctx.save();ctx.globalAlpha=seg(lt,13.2,13.8);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.restore();}
+}
+function sceneAction(t){ // 33–42
+  const lt=t-33;background(t,'#1a0f02','#050505');
+  txt('قانون ۵ ثانیه',W/2,300,110,{a:seg(lt,0,.4),blur:30,col:`rgb(${GOLD})`});
+  txt('قبل از اینکه مغزت بهانه بیاورد…',W/2,430,56,{font:'V7',a:seg(lt,.3,.8)});
+  const nums=['۵','۴','۳','۲','۱'];
+  nums.forEach((n,i)=>{const a0=1+i*.75,p=seg(lt,a0,a0+.75);if(p<=0||p>=1)return;
+    const ringP=easeO(p);ctx.strokeStyle=`rgba(${GOLD},${1-p})`;ctx.lineWidth=14;ctx.beginPath();ctx.arc(W/2,960,200+ringP*180,0,7);ctx.stroke();
+    glow(W/2,960,380,GOLD,.35*(1-p));
+    txt(n,W/2,975,420,{scale:lerp(1.4,.9,easeO(p)),a:1-seg(p,.7,1),blur:60});});
+  const go=seg(lt,4.75,5.1);
+  if(go>0){ctx.save();shake(t,37.75,.5,20);
+    glow(W/2,960,520,GREEN,.5*go);txt('حرکت کن!',W/2,975,190,{col:`rgb(${GREEN})`,scale:lerp(1.6,1,back(go)),a:go,blur:50,shadow:GREEN});ctx.restore();}
+  flash(t,37.75,.3);
+  const c=seg(lt,5.8,6.3);
+  reveal(['اولین','قدمِ','تو','امروز','چیست؟'],W/2,1380,84,5.8,lt,{step:.12,hi:4});
+  txt('👇 در کامنت بنویس',W/2,1510,70,{font:'V7',a:c});
+  const s=seg(lt,6.6,7.1);
+  if(s>0){ctx.save();ctx.globalAlpha=s;ctx.fillStyle=`rgb(${RED})`;ctx.beginPath();ctx.roundRect(W/2-260,1620,520,120,60);ctx.fill();ctx.restore();
+    txt('سابسکرایب 🔔',W/2,1682,64,{a:s,scale:1+.04*Math.sin(t*8)});
+    txt('@froshhype',W/2,1810,44,{font:'V5',col:'#bbb',a:s});}
+}
+
+function renderFrame(i){
+  const t=i/FPS;
+  ctx.save();ctx.clearRect(0,0,W,H);
+  if(t<5)sceneHook(t);else if(t<11)sceneProblem(t);else if(t<19)sceneBrain(t);else if(t<33)sceneSteps(t);else sceneAction(t);
+  ctx.restore();
+  [5,11,19,33].forEach(c=>flash(t,c,.22));
+  // scene fade-ins
+  [0,5,11,19,33].forEach(c=>{const p=seg(t,c,c+.25);if(p<1&&t>=c){ctx.fillStyle=`rgba(0,0,0,${1-p})`;ctx.fillRect(0,0,W,H);}});
+  // vignette
+  const v=ctx.createRadialGradient(W/2,H/2,H*.3,W/2,H/2,H*.75);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(0,0,0,.55)');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+  progress(t);
+}
+window.renderFrame=renderFrame;
+</script></body></html>
