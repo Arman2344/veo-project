@@ -13,6 +13,7 @@ const R=rng(505);
 const lerp=(a,b,t)=>a+(b-a)*t,clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const easeO=t=>1-Math.pow(1-t,3),easeIO=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
 const back=t=>{const c=1.9;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);};
+const isFB=()=>!!window.FB,CXs=()=>isFB()?465:540;
 const seg=(t,a,b)=>clamp((t-a)/(b-a));
 const win=(t,a,b,f=.35)=>clamp(seg(t,a,a+f))*(1-clamp(seg(t,b-f,b)));
 const fonts=[['V9','Vazirmatn-Black.ttf'],['V7','Vazirmatn-Bold.ttf'],['V5','Vazirmatn-Medium.ttf']];
@@ -183,21 +184,22 @@ const SUBS=[
 function subtitles(t,ts){
   const list=window.TL?window.TL.subs:SUBS;const cur=list.find(s=>t>=s[0]&&t<s[1]);if(!cur)return;
   const [a,b,lines]=cur,pin=easeO(seg(t,a,a+.18)),fade=1-seg(t,b-.15,b);
-  const size=62,lh=84,base=(ts<3.4||ts>=50.6)?1660:1288,y0=base-(lines.length-1)*lh/2;
+  const fb=isFB(),size=fb?60:62,lh=fb?92:84,base=fb?1300:((ts<3.4||ts>=50.6)?1660:1288),y0=base-(lines.length-1)*lh/2,MW=fb?720:980,CX=fb?465:W/2;
   ctx.save();ctx.font=`${size}px V9`;ctx.direction='rtl';
   lines.forEach((ln,li)=>{
-    let total=ln.reduce((s,[x])=>s+ctx.measureText(x).width,0),k=Math.min(1,980/total);
-    let x=W/2+total*k/2;const y=y0+li*lh;
+    let total=ln.reduce((s,[x])=>s+ctx.measureText(x).width,0),k=Math.min(1,MW/total);
+    let x=CX+total*k/2;const y=y0+li*lh;
+    if(fb){ctx.save();ctx.globalAlpha=fade*pin*.62;ctx.fillStyle='#000';ctx.fill(rr(CX-total*k/2-30,y-size*.72,total*k+60,size*1.44,size*.72));ctx.restore();}
     ln.forEach(([s,c])=>{const w=ctx.measureText(s).width*k;
       ctx.save();ctx.globalAlpha=fade*pin;ctx.translate(x,y+(1-pin)*18);ctx.scale(k*lerp(.92,1,pin),k*lerp(.92,1,pin));
       ctx.textAlign='right';ctx.textBaseline='middle';ctx.lineJoin='round';
       ctx.shadowColor='rgba(0,0,0,.95)';ctx.shadowBlur=18;ctx.shadowOffsetY=5;
-      ctx.strokeStyle='#000';ctx.lineWidth=14;ctx.strokeText(s,0,0);ctx.shadowColor='transparent';
+      ctx.strokeStyle='#000';ctx.lineWidth=isFB()?8:14;ctx.strokeText(s,0,0);ctx.shadowColor='transparent';
       ctx.fillStyle=HEX[c];ctx.fillText(s,0,0);ctx.restore();x-=w;});
   });
   ctx.restore();
 }
-function title(s,y,t,a0,a1,{size=96,col='#fff',g=WH,blur=24}={}){const a=win(t,a0,a1,.3);if(a<=0)return;txt(s,W/2,y,size,{col,a,scale:lerp(1.15,1,easeO(seg(t,a0,a0+.35))),glowCol:g,blur,outline:10});}
+function title(s,y,t,a0,a1,{size=96,col='#fff',g=WH,blur=24}={}){const a=win(t,a0,a1,.3);if(a<=0)return;if(isFB())y=360;txt(s,CXs(),y,size,{maxW:isFB()?760:980,col,a,scale:lerp(1.15,1,easeO(seg(t,a0,a0+.35))),glowCol:g,blur,outline:10});}
 
 // ---------- the timeline ----------
 function world(t){
@@ -213,8 +215,8 @@ function world(t){
   if(t>=43&&t<45.5){extra=(x0,y0,w)=>{const k=easeO(seg(t,43.1,43.6));ctx.save();ctx.globalAlpha=k*(1-seg(t,45,45.4));const bx=x0+w-40,by=y0+380;
     ctx.fillStyle=`rgba(${YE},.12)`;ctx.fill(rr(bx-420,by+(1-k)*60,420,96,30));neon(rr(bx-420,by+(1-k)*60,420,96,30),YE,4,1,1);
     txt('هر وقت تونستی خبرم کن.',bx-24,by+48+(1-k)*60,32,{font:'V7',align:'right',maxW:380});ctx.restore();};}
-  phone(t,{y0:py,a:pa,sent:sentP,seen:seenP,msg,bubbleCol,extra,dim:pdim});
-  if(t<1.4)glow(540,1500,500,CY,.06);
+  if(!isFB()){phone(t,{y0:py,a:pa,sent:sentP,seen:seenP,msg,bubbleCol,extra,dim:pdim});
+  if(t<1.4)glow(540,1500,500,CY,.06);}
 
   // ---- brain appearances ----
   if(t>=3&&t<15.6){ // detective wakes up, scans, panics
@@ -228,19 +230,19 @@ function world(t){
     [['قهر کرد',8.4,330,470],['دیگر دوستم ندارد',10.4,750,470],['تمام شد',12.4,540,450]].forEach(([s,a0,x,y])=>thought(x,y,1,seg(t,a0,a0+2.1),s,t,540,620));
     // "10 stories in 10 seconds" counter
     if(t>=8&&t<15){const n=Math.min(10,1+Math.floor((t-8)*1.45));const pd='۰۱۲۳۴۵۶۷۸۹';const fa=['','۱','۲','۳','۴','۵','۶','۷','۸','۹','۱۰'][n];
-      txt(fa,920,1040,90,{col:'#FF2E88',a:win(t,8,15),glowCol:PK,blur:30,scale:1+.15*(1-((t-8)*1.45%1))});txt('داستان',920,1110,30,{font:'V7',col:'#ffb3d1',a:win(t,8,15)});}
+      const cxN=isFB()?870:920;txt(fa,cxN,1040,90,{col:'#FF2E88',a:win(t,8,15),glowCol:PK,blur:30,scale:1+.15*(1-((t-8)*1.45%1))});txt('داستان',cxN,isFB()?1125:1110,isFB()?50:30,{font:'V7',col:'#ffb3d1',a:win(t,8,15)});}
   }
   if(t>=14.8&&t<27.4){ // radar search → question mark → "mind reading"
     const ra=seg(t,14.8,15.6)*(1-seg(t,26.6,27.3))*(t>20.4?lerp(1,.35,seg(t,20.4,20.9)):1);
     radar(540,740,lerp(.6,1,easeO(seg(t,14.8,15.8))),t,ra);
     brain(540,740,lerp(.95,.42,easeO(seg(t,14.8,15.8))),t,{col:CY,a:ra,eyes:1,dart:1.8});
-    if(t>16&&t<20.4)txt('سیگنالی نیست…',540,1120,40,{font:'V7',col:HEX.c,a:win(t,16.3,20.4)*(.6+.4*Math.sin(t*6))});
+    if(t>16&&t<20.4)txt('سیگنالی نیست…',540,1120,isFB()?60:40,{font:'V7',col:HEX.c,a:win(t,16.3,20.4)*(.6+.4*Math.sin(t*6))});
     const q=seg(t,20.5,21);if(t>=20.5&&t<23.6){const a=1-seg(t,23.2,23.6);
       glow(540,700,420,RD,.35*a);txt('؟',540,720,560,{col:'#FF3B4E',a,scale:lerp(2.2,1,back(q)),glowCol:RD,blur:60});
       txt('شواهد چیست؟',540,1090,84,{col:'#fff',a:a*seg(t,21,21.4),outline:10,glowCol:RD,blur:20});}
     if(t>=23.4){txt('خواندن ذهن',540,560,140,{col:HEX.p,a:win(t,23.4,27.3),glowCol:PK,blur:40,scale:lerp(1.3,1,back(seg(t,23.4,24))),outline:10});
       txt('یک خطای فکری، نه واقعیت',540,720,64,{font:'V7',a:win(t,23.9,27.3),outline:8});
-      txt('منبع: Beck, 1963 · Burns, 1980',540,1050,28,{font:'V5',col:'rgba(180,210,235,.8)',a:win(t,24.2,27.3)});}
+      txt('منبع: Beck, 1963 · Burns, 1980',540,1050,isFB()?42:28,{font:'V5',col:'rgba(180,210,235,.8)',a:win(t,24.2,27.3)});}
   }
   if(t>=27&&t<35.3){ // calm reality
     const a=win(t,27.1,35.3,.4);
@@ -253,14 +255,19 @@ function world(t){
     const step=t<40?0:t<45?1:2,a0=35+step*5,sp=seg(t,a0,a0+.5);
     const nums=['۱','۲','۳'],tl=['مکث کن، شواهد را بپرس','یک پیام آرام بفرست','به کار خودت برگرد'];
     const fa=win(t,a0,a0+5,.3)*(step===2?1-seg(t,49.6,50.2):1);
-    glow(540,300,240,YE,.35*fa);txt(nums[step],540,310,260,{col:'#FFC400',a:fa,glowCol:YE,blur:50,scale:lerp(1.8,1,back(sp)),outline:8});
+    glow(540,300,240,YE,.35*fa);txt(nums[step],540,isFB()?330:310,260,{col:'#FFC400',a:fa,glowCol:YE,blur:50,scale:lerp(1.8,1,back(sp)),outline:8});
     txt(tl[step],540,520,70,{a:fa*seg(t,a0+.25,a0+.6),outline:10,glowCol:YE,blur:14});
     let by=880,bs=.72,calm=0,bc=CY;
     if(step===2){by=lerp(880,760,easeIO(seg(t,45.3,46.8)));calm=seg(t,45.5,47);bc=YE;}
     const ba=seg(t,35,35.5)*(1-seg(t,49.6,50.2));
-    brain(540,by,bs*(step===2?lerp(1,1.05,calm):1),t,{col:step===2&&calm>.5?YE:CY,a:ba,eyes:step===0?lerp(1,.6,seg(t,37,37.3)):1,dart:step===2?lerp(.6,.1,calm):.5,calm,look:step===2?[0,-6]:[0,0]});
+    brain(isFB()&&step===1?700:540,by,bs*(step===2?lerp(1,1.05,calm):1),t,{col:step===2&&calm>.5?YE:CY,a:ba,eyes:step===0?lerp(1,.6,seg(t,37,37.3)):1,dart:step===2?lerp(.6,.1,calm):.5,calm,look:step===2?[0,-6]:[0,0]});
     if(step===0){stopSign(850,880,lerp(.3,1,back(seg(t,36,36.5))),fa*seg(t,36,36.3));txt('چه شواهدی دارم؟',540,1100,52,{font:'V9',col:'#fff',a:fa*seg(t,37,37.4),outline:8,glowCol:YE,blur:14});}
-    if(step===1){ // ten anxious messages … crossed out
+    if(step===1&&isFB()){ // six anxious messages, fade out (no X)
+      for(let i=0;i<6;i++){const p=seg(t,40.2+i*.25,40.5+i*.25);if(p<=0)continue;const bx=110+(i%2)*50,byy=600+i*92;
+        const ba=p*fa*(1-seg(t,42,42.8));if(ba<=0)continue;ctx.save();ctx.globalAlpha=ba;ctx.fillStyle=`rgba(${PK},.10)`;ctx.fill(rr(bx,byy,330,76,34));neon(rr(bx,byy,330,76,34),PK,3,1,1);txt(['جواب بده','؟؟','چی شد؟','ناراحتی؟','الو','هستی؟'][i],bx+165,byy+40,50,{font:'V7',col:'#ffc2db',maxW:290,a:ba});ctx.restore();}
+      txt('یک پیام کافی است',540,1100,56,{font:'V9',col:'#FFC400',a:fa*seg(t,42.8,43.2),outline:8,glowCol:YE,blur:14});
+    }
+    if(step===1&&!isFB()){ // ten anxious messages … crossed out
       for(let i=0;i<10;i++){const p=seg(t,40.2+i*.15,40.5+i*.15);if(p<=0)continue;const bx=150+(i%2)*40,byy=640+i*52;
         ctx.save();ctx.globalAlpha=p*fa*(t>42.4?lerp(1,.25,seg(t,42.4,42.8)):1);neon(rr(bx,byy,170,40,18),PK,2.5,1,1);txt(['جواب بده','؟؟','چی شد؟','ناراحتی؟','الو','؟','هستی؟','جواب بده','!!','چرا؟'][i],bx+85,byy+21,22,{font:'V7',col:'#ffc2db',maxW:150});ctx.restore();}
       const x=seg(t,42,42.35);if(x>0){const X=new Path2D();X.moveTo(130,620);X.lineTo(130+260*x,620+540*x);X.moveTo(390,620);X.lineTo(390-260*x,620+540*x);neon(X,RD,9,1,fa);}
@@ -270,24 +277,46 @@ function world(t){
   }
   // closing loop scene: tiles drawn in screen space (see overlay)
 }
+function chatCard(t,cy,a,sent,seen){ // compact screen-space chat (Facebook safe zone)
+  if(a<=0)return;const cx=465,w=640,h=300,x0=cx-w/2,top=cy-h/2;ctx.save();ctx.globalAlpha=a;
+  ctx.fillStyle='rgba(4,8,22,.92)';ctx.fill(rr(x0,top,w,h,44));neon(rr(x0,top,w,h,44),CY,5,1,1);
+  neon(circ(x0+w-58,top+56,28),CY,3,1,.85);txt('دوستم',x0+w-104,top+58,42,{font:'V7',align:'right'});
+  const hl=new Path2D();hl.moveTo(x0+28,top+104);hl.lineTo(x0+w-28,top+104);neon(hl,CY,1.5,1,.35);
+  if(sent>0){const bx=x0+w-28,by=top+122,bw=584,bh=88,k=easeO(sent);
+    ctx.save();ctx.translate(lerp(bx+160,bx,k),by);ctx.globalAlpha=a*k;
+    ctx.fillStyle=`rgba(${CY},.12)`;ctx.fill(rr(-bw,0,bw,bh,30));neon(rr(-bw,0,bw,bh,30),CY,4,1,1);
+    txt('سلام، وقت داری حرف بزنیم؟',-26,bh/2+2,40,{font:'V7',align:'right',maxW:bw-52});ctx.restore();
+    if(k>.9){const ty=by+bh+38,tc=seen>0?CY:'170,180,200';ctx.save();ctx.translate(bx-26,ty);ctx.scale(1.5,1.5);ticks(0,0,tc,a);ctx.restore();
+      txt(seen>0?'دیده شد':'ارسال شد',bx-100,ty+2,40,{font:'V7',col:seen>0?HEX.c:'#9aa',align:'right',a});
+      if(seen>0)glow(bx-30,ty,50,CY,.6*seen+.15);}
+  }
+  ctx.restore();
+}
 function overlay(t){
+  if(isFB()){
+    if(t<3.6)chatCard(t,830,1-seg(t,3.2,3.6),clamp((t-.3)/.45),seg(t,1.0,1.15));
+    if(t>=50.6)chatCard(t,830,seg(t,50.6,51),clamp((t-50.6)/.45)*(1-seg(t,57.45,57.85)),seg(t,51.3,51.45));
+    if(t>=43&&t<45.5){const k=easeO(seg(t,43.1,43.6)),by=1135+(1-k)*40;ctx.save();ctx.globalAlpha=k*(1-seg(t,45,45.4));
+      ctx.fillStyle=`rgba(${YE},.14)`;ctx.fill(rr(465-290,by-42,580,84,30));neon(rr(465-290,by-42,580,84,30),YE,4,1,1);
+      txt('هر وقت تونستی خبرم کن.',465,by+2,40,{font:'V7',maxW:540});ctx.restore();}
+  }
   // titles (screen space)
   title('سین خورد... جواب نداد',250,t,1.2,3.4,{size:100});
   title('تو الان به چی فکر می‌کنی؟',250,t,3.7,8,{size:84});
   title('ده داستان در ده ثانیه',250,t,8.1,15,{size:92,col:'#FF2E88',g:PK,blur:30});
   title('شاید فقط…',250,t,27.4,35,{size:92,col:'#00F0FF',g:CY,blur:26});
   // series badge (~20 s)
-  if(t>19&&t<24){const a=win(t,19,24,.3);ctx.save();ctx.globalAlpha=a;ctx.fillStyle='rgba(0,0,0,.55)';ctx.fill(rr(290,110,500,64,32));neon(rr(290,110,500,64,32),YE,2.5,1,1);ctx.restore();
-    txt('قسمت ۵ · فالو کن تا قسمت ۶',540,143,32,{font:'V7',col:'#FFC400',a});}
+  if(t>19&&t<24){const a=win(t,19,24,.3),fb=isFB(),bx=fb?195:290,by=fb?1446:110,bw=fb?540:500;ctx.save();ctx.globalAlpha=a;ctx.fillStyle='rgba(0,0,0,.55)';ctx.fill(rr(bx,by,bw,64,32));neon(rr(bx,by,bw,64,32),YE,2.5,1,1);ctx.restore();
+    txt('قسمت ۵ · فالو کن تا قسمت ۶',bx+bw/2,by+33,fb?36:32,{font:'V7',col:'#FFC400',a,maxW:bw-40});}
   // ending: numeric comment question + follow/share/like
   if(t>=50.6&&t<57.6){const a=win(t,50.6,57.6,.3);
-    txt('عددت را بنویس',540,250,96,{a,outline:10,glowCol:YE,blur:20,col:'#FFC400'});
+    const fb=isFB(),cx=fb?465:540;txt('عددت را بنویس',cx,fb?360:250,96,{maxW:760,a,outline:10,glowCol:YE,blur:20,col:'#FFC400'});
     [['۱','قهر کرده',PK,'#FF2E88',830],['۲','مشغول است',CY,'#00F0FF',540],['۳','فراموش کرده',YE,'#FFC400',250]].forEach(([n,l,c,h,x],i)=>{
-      const p=back(seg(t,51+i*.25,51.5+i*.25));if(p<=0)return;ctx.save();ctx.globalAlpha=a;ctx.translate(x,500);ctx.scale(p,p);
+      const p=back(seg(t,51+i*.25,51.5+i*.25));if(p<=0)return;ctx.save();ctx.globalAlpha=a;ctx.translate(fb?465+(x-540)*245/290:x,fb?555:500);ctx.scale(p*(fb?.9:1),p*(fb?.9:1));
       ctx.fillStyle='rgba(5,8,20,.85)';ctx.fill(rr(-130,-110,260,220,34));neon(rr(-130,-110,260,220,34),c,4,1,1);
-      txt(n,0,-35,110,{col:h,glowCol:c,blur:26});txt(l,0,60,40,{font:'V9',col:'#fff',maxW:230});ctx.restore();});
+      txt(n,0,-35,110,{col:h,glowCol:c,blur:26});txt(l,0,60,fb?46:40,{font:'V9',col:'#fff',maxW:236});ctx.restore();});
     if(t>54.4){[['فالو',GN,'#3CEB8C',770],['اشتراک',CY,'#00F0FF',540],['لایک',PK,'#FF2E88',310]].forEach(([l,c,h,x],i)=>{const p=back(seg(t,54.5+i*.15,54.9+i*.15));if(p<=0)return;
-      ctx.save();ctx.globalAlpha=a;ctx.translate(x,700);ctx.scale(p,p);ctx.fillStyle=`rgba(${c},.14)`;ctx.fill(rr(-100,-38,200,76,38));neon(rr(-100,-38,200,76,38),c,3,1,1);txt(l,0,2,36,{font:'V9',col:h});ctx.restore();});}
+      ctx.save();ctx.globalAlpha=a;ctx.translate(fb?465+(x-540)*240/230:x,fb?1480:700);ctx.scale(p,p);ctx.fillStyle=`rgba(${c},.14)`;ctx.fill(rr(-100,-38,200,76,38));neon(rr(-100,-38,200,76,38),c,3,1,1);txt(l,0,2,fb?40:36,{font:'V9',col:h});ctx.restore();});}
   }
   subtitles(window.TL?window.TV:t,t);
 }
@@ -298,12 +327,16 @@ function renderFrame(i){
   const mood={pink:t<3?0:t<15?seg(t,7,12):t<27?.5*(1-seg(t,26,27.5)):0,calm:t>=27&&t<35?1:0,gold:t>=35&&t<50?1:0};
   background(t,mood);
   const [s,fx,fy]=cam(t);
-  ctx.save();ctx.translate(W/2,H/2);ctx.scale(s,s);ctx.translate(-fx,-fy);world(t);ctx.restore();
+  if(isFB()){const k=.8*(t>3.6&&t<50?s:1);ctx.save();ctx.translate(465,805);ctx.scale(k,k);ctx.translate(-540,-801);world(t);ctx.restore();}
+  else{ctx.save();ctx.translate(W/2,H/2);ctx.scale(s,s);ctx.translate(-fx,-fy);world(t);ctx.restore();}
   overlay(t);
   // pattern-interrupt flashes at 3, 12, 27, 42
   [[3,CY],[12,PK],[27,CY],[42,RD]].forEach(([c,col])=>{const p=seg(t,c,c+.28);if(p>0&&p<1){ctx.fillStyle=`rgba(${col},${(1-p)*.28})`;ctx.fillRect(0,0,W,H);}});
   if(t>20.5&&t<20.8){ctx.fillStyle=`rgba(${RD},${(1-seg(t,20.5,20.8))*.25})`;ctx.fillRect(0,0,W,H);}
   const v=ctx.createRadialGradient(W/2,H/2,H*.32,W/2,H/2,H*.78);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(0,0,0,.6)');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+  if(isFB()){ // keep platform-UI zones calm and dark
+    let m=ctx.createLinearGradient(0,0,0,260);m.addColorStop(0,'rgba(3,4,12,.95)');m.addColorStop(.75,'rgba(3,4,12,.75)');m.addColorStop(1,'rgba(3,4,12,0)');ctx.fillStyle=m;ctx.fillRect(0,0,W,260);
+    m=ctx.createLinearGradient(0,1530,0,H);m.addColorStop(0,'rgba(3,4,12,0)');m.addColorStop(.25,'rgba(3,4,12,.8)');m.addColorStop(1,'rgba(3,4,12,.97)');ctx.fillStyle=m;ctx.fillRect(0,1530,W,H-1530);}
 }
 function renderCover(){
   const t=6;background(t,{pink:.6,calm:0,gold:0});

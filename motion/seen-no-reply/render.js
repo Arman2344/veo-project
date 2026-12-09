@@ -2,6 +2,7 @@
 // Usage: node render.js            -> seen-no-reply-short.mp4 (original 58s, music only)
 //        node render.js --voice    -> video-narrated-silent.mp4 (timed to timeline.json; audio mixed separately)
 //        node render.js --preview 1,5.5,12   -> pv_<t>.jpg
+//        node render.js --voice --fb  -> video-fb-silent.mp4 (Facebook Reels safe-zone layout)
 //        node render.js --cover    -> cover.jpg
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -14,6 +15,8 @@ const path = require('path');
   await page.goto('file://' + path.join(__dirname, 'scene.html'));
   await page.evaluate(() => window.ready);
   const voice = process.argv.includes('--voice');
+  const fbMode = process.argv.includes('--fb');
+  if (fbMode) await page.evaluate(() => { window.FB = true; });
   if (voice) await page.evaluate((tl) => { window.TL = tl; window.FRAMES = Math.ceil(tl.end * 30); }, JSON.parse(fs.readFileSync(path.join(__dirname, 'timeline.json'), 'utf8')));
   const frames = await page.evaluate(() => window.FRAMES);
   const grab = async (fn, i, q = 0.92) => {
@@ -26,10 +29,10 @@ const path = require('path');
   }
   const pi = process.argv.indexOf('--preview');
   if (pi > -1) {
-    for (const s of process.argv[pi + 1].split(',')) fs.writeFileSync(path.join(__dirname, `pv_${s}.jpg`), await grab('renderFrame', Math.round(+s * 30)));
+    for (const s of process.argv[pi + 1].split(',')) fs.writeFileSync(path.join(__dirname, `${fbMode ? 'fb_' : ''}pv_${s}.jpg`), await grab('renderFrame', Math.round(+s * 30)));
     await browser.close(); return;
   }
-  const out = path.join(__dirname, voice ? 'video-narrated-silent.mp4' : 'seen-no-reply-short.mp4');
+  const out = path.join(__dirname, voice ? (fbMode ? 'video-fb-silent.mp4' : 'video-narrated-silent.mp4') : 'seen-no-reply-short.mp4');
   const args = voice
     ? ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-c:v', 'mjpeg', '-i', '-', '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', '-movflags', '+faststart', out]
     : null;
