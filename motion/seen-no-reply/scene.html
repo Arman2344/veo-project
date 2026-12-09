@@ -180,10 +180,10 @@ const SUBS=[
 [45.0,50.0,[[['اگر جواب نداد، ','w'],['به کار خودت برگرد.','y']],[['ارزش تو به سرعت جواب یک نفر نیست.','w']]]],
 [50.0,54.3,[[['تو وقتی جواب نمی‌گیری،','w']],[['بیشتر ','w'],['چه فکری','y'],[' می‌کنی؟','w']]]],
 ];
-function subtitles(t){
-  const cur=SUBS.find(s=>t>=s[0]&&t<s[1]);if(!cur)return;
+function subtitles(t,ts){
+  const list=window.TL?window.TL.subs:SUBS;const cur=list.find(s=>t>=s[0]&&t<s[1]);if(!cur)return;
   const [a,b,lines]=cur,pin=easeO(seg(t,a,a+.18)),fade=1-seg(t,b-.15,b);
-  const size=62,lh=84,base=(t<3.4||t>=50.6)?1660:1288,y0=base-(lines.length-1)*lh/2;
+  const size=62,lh=84,base=(ts<3.4||ts>=50.6)?1660:1288,y0=base-(lines.length-1)*lh/2;
   ctx.save();ctx.font=`${size}px V9`;ctx.direction='rtl';
   lines.forEach((ln,li)=>{
     let total=ln.reduce((s,[x])=>s+ctx.measureText(x).width,0),k=Math.min(1,980/total);
@@ -264,7 +264,7 @@ function world(t){
       for(let i=0;i<10;i++){const p=seg(t,40.2+i*.15,40.5+i*.15);if(p<=0)continue;const bx=150+(i%2)*40,byy=640+i*52;
         ctx.save();ctx.globalAlpha=p*fa*(t>42.4?lerp(1,.25,seg(t,42.4,42.8)):1);neon(rr(bx,byy,170,40,18),PK,2.5,1,1);txt(['جواب بده','؟؟','چی شد؟','ناراحتی؟','الو','؟','هستی؟','جواب بده','!!','چرا؟'][i],bx+85,byy+21,22,{font:'V7',col:'#ffc2db',maxW:150});ctx.restore();}
       const x=seg(t,42,42.35);if(x>0){const X=new Path2D();X.moveTo(130,620);X.lineTo(130+260*x,620+540*x);X.moveTo(390,620);X.lineTo(390-260*x,620+540*x);neon(X,RD,9,1,fa);}
-      txt('یک پیام کافی است',820,780,44,{font:'V7',col:'#FFC400',a:fa*seg(t,42.6,43),maxW:360,outline:6});
+      txt('یک پیام کافی است',540,1100,52,{font:'V9',col:'#FFC400',a:fa*seg(t,42.6,43),outline:8,glowCol:YE,blur:14});
     }
     if(step===2)bookTea(540,by+250,seg(t,46.2,47.4)*fa,t);
   }
@@ -289,10 +289,12 @@ function overlay(t){
     if(t>54.4){[['فالو',GN,'#3CEB8C',770],['اشتراک',CY,'#00F0FF',540],['لایک',PK,'#FF2E88',310]].forEach(([l,c,h,x],i)=>{const p=back(seg(t,54.5+i*.15,54.9+i*.15));if(p<=0)return;
       ctx.save();ctx.globalAlpha=a;ctx.translate(x,700);ctx.scale(p,p);ctx.fillStyle=`rgba(${c},.14)`;ctx.fill(rr(-100,-38,200,76,38));neon(rr(-100,-38,200,76,38),c,3,1,1);txt(l,0,2,36,{font:'V9',col:h});ctx.restore();});}
   }
-  subtitles(t);
+  subtitles(window.TL?window.TV:t,t);
 }
+function interp(x,X,Y){if(x<=X[0])return Y[0];for(let k=1;k<X.length;k++)if(x<=X[k])return Y[k-1]+(Y[k]-Y[k-1])*(x-X[k-1])/(X[k]-X[k-1]);return Y[Y.length-1];}
+// window.TL (timeline.json) maps video time -> scene time so the animation follows the narration
 function renderFrame(i){
-  const t=i/FPS;
+  const tv=i/FPS;window.TV=tv;const t=window.TL?interp(tv,window.TL.V,window.TL.S):tv;
   const mood={pink:t<3?0:t<15?seg(t,7,12):t<27?.5*(1-seg(t,26,27.5)):0,calm:t>=27&&t<35?1:0,gold:t>=35&&t<50?1:0};
   background(t,mood);
   const [s,fx,fy]=cam(t);
