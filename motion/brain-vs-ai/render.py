@@ -2,6 +2,7 @@
 import sys, subprocess
 from multiprocessing import Pool
 from scenes import *
+from timing import U,VDUR
 def background():
     y,x=np.mgrid[0:H,0:W].astype(np.float32); b=np.zeros((H,W,3),np.float32); b[:]=(26,9,5)
     for cx,cy,r,col in((180,420,850,(70,18,42)),(920,1350,900,(72,42,6))):
@@ -19,11 +20,11 @@ def bgnet(c,t):
     for q in pos: dot(c,*q,5,VIO,.25)
     for a,b,s,f,d in STARS: dot(c,(a*W+t*(6+10*d))%W,(b*H-t*(4+8*s))%H,1+2.2*s,(.8,.9,1),.15+.5*(.5+.5*math.sin(t*(1+3*f)+a*40)))
 BG=None
-def frame(t):
+def frame(t,tv=None):
     global BG
     if BG is None: BG=background()
     L=np.zeros((H,W,4),np.uint8); sf=cairo.ImageSurface.create_for_data(L,cairo.FORMAT_ARGB32,W,H); c=cairo.Context(sf)
-    c.set_source_rgb(0,0,0); c.paint(); bgnet(c,t)
+    c.set_source_rgb(0,0,0); c.paint(); bgnet(c,t if tv is None else tv)
     for i,(a,b,f) in enumerate(SC):
         al=(ramp(t,a-.25,a+.25) if i else 1.)*(1-ramp(t,b-.25,b+.25) if i<len(SC)-1 else 1.)
         if al<=.004: continue
@@ -47,13 +48,13 @@ def frame(t):
 def chunk(a):
     n0,n1,fn=a; cv2.setNumThreads(1)
     p=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','bgr0','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-c:v','libx264','-preset','medium','-crf','19','-threads','1','-pix_fmt','yuv420p',fn],stdin=subprocess.PIPE)
-    for n in range(n0,n1): p.stdin.write(frame(n/FPS).tobytes())
+    for n in range(n0,n1): p.stdin.write(frame(U(n/FPS),n/FPS).tobytes())
     p.stdin.close(); assert p.wait()==0; print(fn,flush=True); return fn
 if __name__=='__main__':
     if sys.argv[1]=='--stills':
-        for v in sys.argv[3:]: cv2.imwrite(f'{sys.argv[2]}/f{float(v):06.2f}.png',frame(float(v))[...,:3])
+        for v in sys.argv[3:]: cv2.imwrite(f'{sys.argv[2]}/f{float(v):06.2f}.png',frame(U(float(v)),float(v))[...,:3])
     else:
-        import tempfile; d=tempfile.mkdtemp(); N=DUR*FPS; st=240
+        import tempfile; d=tempfile.mkdtemp(); N=VDUR*FPS; st=240
         with Pool() as po: fs=po.map(chunk,[(i,min(i+st,N),f'{d}/{i:05d}.mp4') for i in range(0,N,st)],1)
         open(f'{d}/l.txt','w').write(''.join(f"file '{f}'\n" for f in fs))
         subprocess.check_call(['ffmpeg','-y','-loglevel','error','-f','concat','-safe','0','-i',f'{d}/l.txt','-c','copy',sys.argv[1]])
